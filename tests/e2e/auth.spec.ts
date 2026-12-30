@@ -1,0 +1,323 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect } from "@playwright/test";
+import { randomUUID, createHash, randomBytes, createHmac } from "node:crypto";
+import { parseEnv } from "node:util";
+import { readFileSync } from "node:fs";
+import { Client } from "pg";
+import { createTenantFixture } from "../fixtures/database";
+
+function totp(key: string) {
+  const bits = Array.from(key.toUpperCase(), (c) =>
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"),
+  ).join("");
+  const bytes = Buffer.from(bits.match(/.{8}/g)!.map((v) => parseInt(v, 2)));
+  const time = Buffer.alloc(8);
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = createHmac("sha1", bytes).update(time).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).padStart(
+    6,
+    "0",
+  );
+}
+async function message(email: string, kind: string) {
+  const url = "http://127.0.0.1:58025/api/v1/";
+  for (let i = 0; i < 15; i++) {
+    const messages = await (await fetch(url + "messages")).json();
+    const match = messages.messages.find(
+      (m: { To: { Address: string }[]; Subject: string }) =>
+        m.To[0].Address === email && m.Subject.startsWith(kind),
+    );
+    if (match) {
+      const msg = await (await fetch(url + "message/" + match.ID)).json();
+      return decodeURIComponent(msg.Text.split("#token=")[1].split(/\s/)[0]);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw Error("Mailpit delivery missing");
+}
+
+test("real verification, sessions, MFA, onboarding, recovery and client isolation", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(120000);
+  const email = randomUUID() + "@example.test",
+    password = randomBytes(24).toString("hex");
+  const connectionString = parseEnv(
+    readFileSync(".env.database.local", "utf8"),
+  ).ORDYN_TEST_MIGRATION_OWNER_URL!;
+  if (
+    new URL(connectionString).host !== "127.0.0.1:55432" ||
+    new URL(connectionString).pathname !== "/ordyn_test"
+  )
+    throw Error("Test DB required");
+  const sql = new Client({ connectionString });
+  await sql.connect();
+  try {
+    await sql.query("set role migration_owner");
+    async function post(action: string, data: object = {}, expected = 200) {
+      const r = await page.request.post("/api/auth/" + action, {
+        data,
+        headers: { origin: baseURL! },
+      });
+      expect(r.status(), action).toBe(expected);
+      return (await r.json()).data;
+    }
+    await page.goto("/agency/dashboard");
+    await expect(page).toHaveURL(/login$/);
+    if (await page.getByText("Continue with Google").count()) {
+      const { next } = await post("google", {});
+      expect(new URL(next).origin).toBe("https://accounts.google.com");
+      expect(new URL(next).searchParams.get("redirect_uri")).toBe(
+        baseURL + "/api/auth/callback/google",
+      );
+    }
+    await post("get-session", {}, 404);
+    expect(
+      (
+        await page.request.post("/api/auth/login", {
+          headers: { origin: "https://example.test" },
+          data: {},
+        })
+      ).status(),
+    ).toBe(403);
+    await page.goto("/signup");
+    await page.setViewportSize({ width: 320, height: 800 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+    await expect(page.getByLabel("Appearance")).toHaveCount(0);
+    await page.locator("input[name=password]").fill("Password123456");
+    await expect(page.getByText("Weak password")).toBeVisible();
+    await page.getByRole("button", { name: "Show password" }).click();
+    await expect(page.locator("input[name=password]")).toHaveAttribute(
+      "type",
+      "text",
+    );
+    await page.getByRole("button", { name: "Hide password" }).click();
+    await expect(page.locator("input[name=password]")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    await page.getByLabel("Full name").fill("Local Owner");
+    await page.getByLabel("Email").fill(email);
+    await page.locator("input[name=password]").fill(password);
+    await expect(page.getByText("Strong password")).toBeVisible();
+    await page.getByRole("checkbox").first().check();
+    await page.getByRole("button", { name: "Create your account" }).click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator("main [role=alert]")).toContainText(
+      "If eligible",
+    );
+    // An authenticated identity with no consent evidence must complete onboarding.
+    const unconsentedId = randomUUID();
+    const unconsentedEmail = unconsentedId + "@example.test";
+    await sql.query(
+      "insert into auth_users(id,name,email,email_verified) values($1,'Consent Test',$2,true)",
+      [unconsentedId, unconsentedEmail],
+    );
+    await sql.query(
+      "insert into auth_accounts(id,user_id,provider_id,account_id,password) select $1,$1,'credential',$1,a.password from auth_accounts a join auth_users u on u.id=a.user_id where u.email=$2 and a.provider_id='credential'",
+      [unconsentedId, email],
+    );
+    await post("login", { email: unconsentedEmail, password });
+    await page.goto("/agency/dashboard");
+    await expect(page).toHaveURL(/terms-acceptance$/);
+    await post("onboard", {}, 403);
+    await post("consent", { accepted: false }, 400);
+    await page.getByRole("checkbox").check();
+    await page
+      .getByRole("button", { name: "Accept terms and privacy notice" })
+      .click();
+    await expect(page).toHaveURL(/select-workspace$/);
+    await post("logout");
+    await new Promise((r) => setTimeout(r, 10100));
+    await post("login", { email, password }, 400);
+    const verifyToken = await message(email, "Verify");
+    await post("verify", { token: verifyToken });
+    await post("verify", { token: verifyToken }, 400);
+    await post("login", { email, password });
+    await page.goto("/agency/onboarding");
+    await expect(page).toHaveURL(/mfa$/);
+    const setup = await post("enroll", { password });
+    await new Promise((r) => setTimeout(r, 10100));
+    await post("totp", {
+      code: totp(new URL(setup.totpURI).searchParams.get("secret")!),
+    });
+    const input = {
+      name: "Auth Test",
+      slug: "t-" + randomUUID(),
+      timezone: "UTC",
+      currency: "INR",
+      intent: randomUUID(),
+    };
+    const [a, b] = await Promise.all([
+      post("onboard", input),
+      post("onboard", input),
+    ]);
+    expect(a.next).toBe(b.next);
+    await post("onboard", { ...input, name: "Changed" }, 409);
+    await page.goto(a.next);
+    await expect(page.getByText("No projects available yet.")).toBeVisible();
+    await expect(page.getByText("Growth trial")).toBeVisible();
+    for (const width of [1600, 768, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(
+        page.getByText("Pending quotations", { exact: true }).last(),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+      await page.screenshot({
+        path: test.info().outputPath("agency-" + width + ".png"),
+        fullPage: true,
+      });
+      const scan = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze();
+      expect
+        .soft(scan.violations.map((v) => [v.id, v.nodes[0].target]))
+        .toEqual([]);
+    }
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("searchbox")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /Profile/ }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Sign out" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => localStorage.setItem("ordyn-theme", "dark"));
+    await page.reload();
+    await page.screenshot({
+      path: test.info().outputPath("agency-dark.png"),
+      fullPage: true,
+    });
+    await page.evaluate(() => localStorage.setItem("ordyn-theme", "light"));
+    await page.reload();
+
+    await expect(page.getByText("No projects available yet.")).toBeVisible();
+    const org = new URL(a.next, baseURL).searchParams.get("org");
+    expect(
+      (
+        await sql.query(
+          "select plan_code from subscriptions s join subscription_terms t on t.id=s.current_term_id join plan_versions p on p.id=t.plan_version_id where s.org_id=$1 and s.trial_ends_at=s.trial_started_at+interval '14 days'",
+          [org],
+        )
+      ).rows,
+    ).toEqual([{ plan_code: "growth" }]);
+    await page.goto("/account");
+    await expect(page.getByLabel("Appearance")).toHaveCount(1);
+    await page.goto("/agency/dashboard?org=" + randomUUID());
+    await expect(page).toHaveURL(/select-workspace$/);
+    await expect(page.getByLabel("Appearance")).toHaveCount(0);
+    await sql.query(
+      "update auth_sessions set created_at=now()-interval '11 minutes' where user_id=(select id from auth_users where email=$1)",
+      [email],
+    );
+    await post("onboard", input, 403);
+    await post("logout");
+    await page.goto(a.next);
+    await expect(page).toHaveURL(/login$/);
+    await post("forgot", { email });
+    const reset = await message(email, "Reset");
+    const changed = randomBytes(24).toString("hex");
+    await post("reset", { token: reset, password: changed });
+    await post("reset", { token: reset, password: changed }, 400);
+    await new Promise((r) => setTimeout(r, 10100));
+    expect((await post("login", { email, password: changed })).next).toBe(
+      "/mfa",
+    );
+    await page.goto(a.next);
+    await expect(page).toHaveURL(/login$/);
+    await post("backup", { code: setup.backupCodes[0] });
+    await page.goto(a.next);
+    await expect(page.getByText("No projects available yet.")).toBeVisible();
+    await sql.query("BEGIN");
+    const tenant = await createTenantFixture(sql);
+    await sql.query("COMMIT");
+    const access = randomUUID(),
+      contact = randomUUID(),
+      owner = tenant.identities.owner.actorId;
+    await sql.query(
+      "insert into client_contacts(org_id,id,client_id,email,name,status,created_by) values($1,$2,$3,$4,'Guest','invited',$5)",
+      [tenant.orgId, contact, tenant.clientId, email, owner],
+    );
+    await sql.query(
+      "insert into project_client_access(org_id,project_id,id,client_id,contact_id,role,granted_by,granted_at) values($1,$2,$3,$4,$5,'reviewer',$6,now())",
+      [tenant.orgId, tenant.projectId, access, tenant.clientId, contact, owner],
+    );
+    for (const state of ["expired", "revoked", "mismatch", "pending"]) {
+      const raw = randomBytes(32).toString("base64url");
+      await sql.query(
+        `insert into invitations(org_id,id,kind,email,project_id,project_client_access_id,token_digest,expires_at,status,created_by,revoked_at)
+ values($1,$2,'client',$3,$4,$5,$6,now()+interval '1 hour',$7,$8,case when $7='revoked' then now() end)`,
+        [
+          tenant.orgId,
+          randomUUID(),
+          state === "mismatch" ? "other@example.test" : email,
+          tenant.projectId,
+          access,
+          createHash("sha256").update(raw).digest(),
+          state === "mismatch" ? "pending" : state,
+          owner,
+        ],
+      );
+      await page.request.get("/invite/" + raw);
+      const result = await post(
+        "accept",
+        { accepted: true },
+        state === "pending" ? 200 : 409,
+      );
+      if (state === "mismatch")
+        await sql.query(
+          "update invitations set status='revoked',revoked_at=now() where org_id=$1 and status='pending'",
+          [tenant.orgId],
+        );
+      if (state === "pending") {
+        await page.goto(result.next);
+        await expect(page.getByText("Assigned projects")).toBeVisible();
+        await page.screenshot({
+          path: test.info().outputPath("client.png"),
+          fullPage: true,
+        });
+        await expect(
+          page.getByText(/Illustrative assigned project/),
+        ).toBeVisible();
+        await expect(page.getByText(/unassigned project/)).toHaveCount(0);
+        await page.request.get("/invite/" + raw);
+        expect((await post("accept", { accepted: true })).next).toBe(
+          result.next,
+        );
+        await sql.query(
+          "update project_client_access set revoked_at=now() where org_id=$1 and id=$2",
+          [tenant.orgId, access],
+        );
+        await page.goto(result.next);
+        await expect(page).toHaveURL(/select-workspace$/);
+      }
+    }
+    await post("all");
+    expect(
+      (
+        await page.request.post("/api/auth/accept", {
+          headers: { origin: baseURL! },
+          data: { accepted: true },
+        })
+      ).status(),
+    ).toBe(401);
+    await page.goto("/account");
+    await expect(page).toHaveURL(/login$/);
+    await new Promise((r) => setTimeout(r, 10100));
+    await post("login", { email, password: changed });
+    await post("backup", { code: setup.backupCodes[0] }, 400);
+    await page.goto(a.next);
+    await expect(page).toHaveURL(/login$/);
+    await post("forgot", { email: "unknown-" + email });
+    await post("forgot", { email: "unknown-" + email });
+    await post("forgot", { email: "unknown-" + email }, 429);
+  } finally {
+    await sql.end();
+  }
+});
