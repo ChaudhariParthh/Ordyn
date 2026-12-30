@@ -14,3 +14,5 @@ next-env.d.ts
 .wrangler/
 .open-next/
 .drizzle-introspection/
+
+.agents/
