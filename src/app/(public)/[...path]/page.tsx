@@ -1,0 +1,56 @@
+import { pageMeta } from "@/app/metadata";
+import { IdentityPage } from "@/server/identity-page";
+import { Marketing } from "@/components/marketing";
+export default async function Page({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ path: string[] }>;
+  searchParams: Promise<{
+    org?: string;
+    error?: string;
+    plan?: string;
+    region?: string;
+  }>;
+}) {
+  const { path } = await params;
+  const [page, segment] = path;
+  if (
+    (path.length === 1 &&
+      ["features", "solutions", "terms", "privacy", "pricing"].includes(
+        page,
+      )) ||
+    (path.length === 2 &&
+      page === "solutions" &&
+      [
+        "web",
+        "software",
+        "marketing",
+        "branding",
+        "consulting",
+        "video",
+      ].includes(segment))
+  )
+    return <Marketing page={page} segment={segment} />;
+  const { org, error, plan, region } = await searchParams;
+  return (
+    <IdentityPage
+      plan={
+        plan && ["Starter", "Growth", "Scale"].includes(plan)
+          ? plan + " (" + (region === "IN" ? "INR" : "USD") + ")"
+          : undefined
+      }
+      path={path.join("/")}
+      org={org}
+      error={error}
+    />
+  );
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ path: string[] }>;
+}) {
+  return pageMeta("/" + (await params).path.join("/"));
+}

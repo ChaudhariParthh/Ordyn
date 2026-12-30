@@ -1,0 +1,207 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --obsidian: #0b0d10;
+  --platinum: #c9ccd4;
+  --titanium: #8a9199;
+  --porcelain: #f7f8fa;
+  --amber: #c2410c;
+  --background: var(--porcelain);
+  --foreground: var(--obsidian);
+  --surface: #ffffff;
+  --muted-foreground: #505761;
+  --border: #dadde2;
+  --input: #737982;
+  --primary: var(--obsidian);
+  --primary-foreground: #ffffff;
+  --public-primary: var(--amber);
+  --public-primary-foreground: #ffffff;
+  --ring: #96340b;
+  --success: #176338;
+  --success-surface: #e8f5ec;
+  --pending: #714600;
+  --pending-surface: #fff1ce;
+  --destructive: #9c2628;
+  --destructive-surface: #fdebec;
+  --info: #294d81;
+  --info-surface: #eaf1fd;
+  --neutral: #444b54;
+  --neutral-surface: #ebedf0;
+  --sidebar: var(--obsidian);
+  --sidebar-foreground: var(--porcelain);
+  --sidebar-muted: var(--platinum);
+  --sidebar-border: #383d45;
+  --sidebar-selected: #30343b;
+  --sidebar-ring: #ffb48e;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-24: 6rem;
+  --control-radius: 0.375rem;
+  --panel-radius: 0.5rem;
+  --control-height: 2.5rem;
+  --topbar-height: 4rem;
+  --sidebar-width: 13rem;
+  --sidebar-rail-width: 4rem;
+  --decision-aside-width: 17.5rem;
+  --page-inset: 1rem;
+  --overlay-shadow: 0 16px 40px rgb(11 13 16 / 18%);
+  --preview-shadow: 0 8px 24px rgb(11 13 16 / 12%);
+  --feedback-duration: 140ms;
+  color-scheme: light;
+}
+
+.dark {
+  --background: var(--obsidian);
+  --foreground: var(--porcelain);
+  --surface: #171a1f;
+  --muted-foreground: var(--platinum);
+  --border: #383d45;
+  --input: var(--titanium);
+  --primary: var(--porcelain);
+  --primary-foreground: var(--obsidian);
+  --public-primary: #ffb48e;
+  --public-primary-foreground: var(--obsidian);
+  --ring: #ffb48e;
+  --success: #9de2af;
+  --success-surface: #163423;
+  --pending: #f6d486;
+  --pending-surface: #382b14;
+  --destructive: #ffb4b1;
+  --destructive-surface: #402022;
+  --info: #aecfff;
+  --info-surface: #202f47;
+  --neutral: #d1d6dc;
+  --neutral-surface: #30343b;
+  --overlay-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+  --preview-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+  --color-obsidian: var(--obsidian);
+  --color-platinum: var(--platinum);
+  --color-titanium: var(--titanium);
+  --color-porcelain: var(--porcelain);
+  --color-amber: var(--amber);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--foreground);
+  --color-muted: var(--neutral-surface);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--surface);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--neutral-surface);
+  --color-accent-foreground: var(--foreground);
+  --color-ring: var(--ring);
+  --color-public-primary: var(--public-primary);
+  --color-public-primary-foreground: var(--public-primary-foreground);
+  --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
+  --color-pending: var(--pending);
+  --color-pending-surface: var(--pending-surface);
+  --color-destructive: var(--destructive);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-neutral: var(--neutral);
+  --color-neutral-surface: var(--neutral-surface);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-selected: var(--sidebar-selected);
+  --radius-control: var(--control-radius);
+  --radius-panel: var(--panel-radius);
+  --shadow-overlay: var(--overlay-shadow);
+  --shadow-preview: var(--preview-shadow);
+}
+
+@layer base {
+  body {
+    min-height: 100dvh;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), select {
+    cursor: pointer;
+  }
+
+  button:disabled { cursor: not-allowed; }
+  html { scrollbar-color: var(--input) var(--background); scroll-padding: 1rem; }
+}
+
+@layer components {
+  .public-container { width: 100%; max-width: 90rem; margin-inline: auto; padding-inline: var(--page-inset); }
+  .app-container { width: 100%; max-width: 100rem; margin-inline: auto; padding-inline: var(--page-inset); }
+  .form-container { max-width: 42.5rem; width: 100%; }
+  .document-container { max-width: 51.25rem; width: 100%; }
+  .reading-measure { max-width: 72ch; }
+  .public-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem; }
+  .hero-heading { font-family: var(--font-serif); font-size: 2.75rem; line-height: 2.875rem; font-weight: 500; letter-spacing: -0.035em; }
+  .section-heading { font-family: var(--font-serif); font-size: 2rem; line-height: 2.25rem; font-weight: 500; letter-spacing: -0.025em; }
+  .page-heading { font-size: 1.875rem; line-height: 2.25rem; font-weight: 650; letter-spacing: -0.025em; }
+  .panel-heading { font-size: 1.25rem; line-height: 1.625rem; font-weight: 600; letter-spacing: -0.015em; }
+  .kpi-value { font-size: 1.875rem; line-height: 2.25rem; font-weight: 650; font-variant-numeric: tabular-nums lining-nums; }
+  .kpi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .agency-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .agency-sidebar { background: var(--sidebar); color: var(--sidebar-foreground); --foreground: var(--sidebar-foreground); --surface: var(--sidebar); --muted-foreground: var(--sidebar-muted); --neutral-surface: var(--sidebar-selected); --ring: var(--sidebar-ring); color-scheme: dark; }
+  .app-topbar { min-height: var(--topbar-height); }
+  .skip-link { position: fixed; z-index: 100; top: 0.75rem; left: 0.75rem; background: var(--surface); color: var(--foreground); border: 1px solid var(--input); border-radius: var(--control-radius); padding: 0.75rem; transform: translateY(-200%); }
+  .skip-link:focus { transform: none; }
+}
+
+@media (min-width: 375px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 768px) {
+  :root { --page-inset: 1.5rem; }
+  .public-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .hero-heading { font-size: 3.5rem; line-height: 3.625rem; }
+  .section-heading { font-size: 2.625rem; line-height: 2.875rem; }
+}
+@media (min-width: 1024px) {
+  .agency-grid { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
+  .public-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  :root { --page-inset: 2rem; --sidebar-width: 15.5rem; }
+  .hero-heading { font-size: 4.75rem; line-height: 4.875rem; }
+  .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dashboard-columns { display: grid; grid-template-columns: minmax(0, 72fr) minmax(0, 28fr); gap: 1.5rem; }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  :root { --control-height: 2.75rem; }
+  .kpi-value { font-size: 1.5rem; line-height: 1.875rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; }
+  html { scrollbar-color: auto; }
+}
