@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { Workspace } from "@/components/workspace";
+import { PreviewContent } from "@/components/workspace";
 import { screens } from "@/components/screens";
 export const metadata = {
   robots: { index: false },
@@ -15,7 +15,7 @@ export default async function Preview({
   const pages = screens(portal === "client");
   if (!Object.hasOwn(pages, screen)) notFound();
   return (
-    <Workspace
+    <PreviewContent
       key={portal + screen}
       client={portal === "client"}
       screen={screen}
