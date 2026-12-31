@@ -101,6 +101,60 @@ describe("applied schema and authentication contract", () => {
 });
 
 describe("runtime role isolation", () => {
+  it("exposes only published catalog metadata to restricted roles", async () => {
+    const expected = await migrator.query(`
+      SELECT v.id AS plan_version_id,p.id AS price_id,p.price_revision,p.effective_from,
+        v.plan_code,p.region,p.currency_code,p.currency_exponent,p.amount_minor,p.period,
+        v.active_seat_limit,v.active_project_limit,v.storage_bytes_limit,v.monthly_ai_limit
+      FROM plan_prices p JOIN plan_versions v ON v.id=p.plan_version_id
+      WHERE v.available_from<=statement_timestamp() AND (v.retired_at IS NULL OR v.retired_at>statement_timestamp())
+        AND p.effective_from<=statement_timestamp() AND (p.effective_until IS NULL OR p.effective_until>statement_timestamp())
+      ORDER BY v.plan_code,p.region`);
+    expect(expected.rows).toHaveLength(6);
+    for (const pool of [businessPool,clientPool]) {
+      expect((await pool.query("SELECT * FROM published_prices ORDER BY plan_code,region")).rows).toEqual(expected.rows);
+    }
+    const authClient = new Client({ connectionString: connection("auth_runtime") });
+    await authClient.connect();
+    try {
+      expect((await authClient.query("SELECT * FROM published_prices ORDER BY plan_code,region")).rows).toEqual(expected.rows);
+      await expect(authClient.query("SELECT * FROM plan_prices")).rejects.toMatchObject({code:"42501"});
+      await expect(authClient.query("SELECT * FROM ordyn_private.agency_entitlement_summary($1)",[a.orgId])).rejects.toMatchObject({code:"42501"});
+    } finally {
+      await authClient.end();
+    }
+  });
+  it("allows scoped agency entitlement summaries without exposing owner billing records", async () => {
+    const subscriptionId=randomUUID(), termId=randomUUID();
+    await inMigration(async db => {
+      const plan=await db.query("SELECT id FROM plan_versions WHERE plan_code='growth' ORDER BY revision DESC LIMIT 1");
+      await db.query("INSERT INTO subscriptions(org_id,id,status,trial_started_at,trial_ends_at,current_term_id) VALUES($1,$2,'trialing',now(),now()+interval '14 days',$3)",[a.orgId,subscriptionId,termId]);
+      await db.query("INSERT INTO subscription_terms(org_id,id,subscription_id,plan_version_id,mode,period_start,period_end,effective_at) VALUES($1,$2,$3,$4,'trial',now(),now()+interval '14 days',now())",[a.orgId,termId,subscriptionId,plan.rows[0].id]);
+      await db.query("INSERT INTO usage_counters(org_id,id,metric,committed,reserved) VALUES($1,$2,'agency_seats',3,1)",[a.orgId,randomUUID()]);
+    });
+    const query=sql`SELECT * FROM ordyn_private.agency_entitlement_summary(${a.orgId}::uuid)`;
+    expect((await business.execute(query)).rows).toEqual([]);
+    await business.transaction(async tx => {
+      await bindScope(tx,identity(a,"manager"));
+      const result=await tx.execute(query);
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0]).toMatchObject({plan_code:"growth",status:"trialing",mode:"trial",active_seat_limit:10,active_project_limit:50,storage_bytes_limit:"50000000000",monthly_ai_limit:250,usage:[{metric:"agency_seats",committed:"3",reserved:"1"}]});
+      expect(result.rows[0]).not.toHaveProperty("provider_customer_ref");
+      expect((await tx.execute(sql`SELECT * FROM subscriptions WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
+      expect((await tx.execute(sql`SELECT * FROM subscription_terms WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
+      expect((await tx.execute(sql`SELECT * FROM usage_counters WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
+    });
+    await business.transaction(async tx => {
+      await bindScope(tx,identity(a,"owner"));
+      expect((await tx.execute(sql`SELECT id FROM subscriptions WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([{id:subscriptionId}]);
+      expect((await tx.execute(query)).rows).toHaveLength(1);
+    });
+    await business.transaction(async tx => {
+      await bindScope(tx,identity(b,"owner"));
+      expect((await tx.execute(query)).rows).toEqual([]);
+    });
+    await expect(clientPool.query("SELECT * FROM ordyn_private.agency_entitlement_summary($1)",[a.orgId])).rejects.toMatchObject({code:"42501"});
+  });
   it("denies missing context and verifies the actual login has no bypass or owner privilege", async () => {
     const result = await businessPool.query("SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     expect(result.rows[0]).toMatchObject({current_user:"ordyn_test_business_runtime",rolsuper:false,rolbypassrls:false});

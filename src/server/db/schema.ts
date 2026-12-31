@@ -1619,4 +1619,8 @@ export const publishedPrices = pgView("published_prices", {
   activeProjectLimit: integer("active_project_limit"),
   storageBytesLimit: bigint("storage_bytes_limit", { mode: "bigint" }),
   monthlyAiLimit: integer("monthly_ai_limit"),
+  planVersionId: uuid("plan_version_id"),
+  priceId: uuid("price_id"),
+  priceRevision: integer("price_revision"),
+  effectiveFrom: timestamp("effective_from", { withTimezone: true, mode: "date" }),
 }).existing();
