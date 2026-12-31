@@ -28,6 +28,7 @@ function label(value: string) {
 export async function agencyData(
   user: Identity,
   orgId: string,
+  includePlan = false,
 ): Promise<AgencyData> {
   return withLocalTransaction(
     roleUrl("business"),
@@ -52,6 +53,22 @@ export async function agencyData(
       const entitlement = await readAgencyEntitlements(
         tx, orgId, org.currency === "INR" ? "india" : "international",
       );
+      // Owner-only frozen commercial fields, with no provider references.
+      const ownerTerm = includePlan && org.role === "owner" &&
+        "mode" in entitlement && entitlement.mode === "paid"
+        ? (await tx.execute<{ amount: string; currency: string; exponent: number; cancellation_scheduled: boolean }>(sql`
+          select p.amount_minor::text as amount, p.currency_code as currency,
+            p.currency_exponent as exponent, s.cancel_at_period_end as cancellation_scheduled
+          from subscriptions s
+          join subscription_terms t on (t.org_id,t.subscription_id,t.id)=(s.org_id,s.id,s.current_term_id)
+          join plan_prices p on (p.plan_version_id,p.id)=(t.plan_version_id,t.price_id)
+          where s.org_id=${orgId} and s.status<>'terminated' and t.mode='paid'
+            and t.plan_version_id=${entitlement.planVersionId}::uuid
+            and t.period_start=${entitlement.periodStart}::timestamptz
+            and t.period_end=${entitlement.periodEnd}::timestamptz
+        `)).rows[0] : undefined;
+      const projectsCounter = "usage" in entitlement
+        ? entitlement.usage?.find(counter => counter.metric === "active_projects") : undefined;
       const finance = ["owner", "admin", "manager", "finance"].includes(
         org.role,
       );
@@ -145,6 +162,13 @@ export async function agencyData(
         });
       }
       return {
+        orgId,
+        ...(includePlan ? { entitlement } : {}),
+        ...(ownerTerm ? { ownerTerm: {
+          price: money(BigInt(ownerTerm.amount), ownerTerm.currency, ownerTerm.exponent),
+          currency: ownerTerm.currency,
+          cancellationScheduled: ownerTerm.cancellation_scheduled,
+        } } : {}),
         name: user.name,
         organization: org.name,
         role: org.role,
@@ -155,6 +179,9 @@ export async function agencyData(
                 label(entitlement.planCode) +
                 (entitlement.state === "trialing" ? " trial" : entitlement.state === "grace" ? " grace period" : " plan"),
               limit: entitlement.limits.activeProjects,
+              recordedProjects: projectsCounter
+                ? (BigInt(projectsCounter.committed) + BigInt(projectsCounter.reserved)).toString()
+                : undefined,
             }
           : undefined,
         active: projects.rows.filter((p) => p.status !== "completed").length,

@@ -19,6 +19,8 @@ import { AuthForm } from "./auth-form";
 import { ThemeToggle } from "./theme-provider";
 import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
+import { PlanUsage } from "./plan-usage";
+import type { AgencyEntitlements } from "../server/db/entitlements";
 import { metrics, sections } from "./navigation";
 import {
   Dialog,
@@ -35,11 +37,14 @@ import {
 } from "./ui/dropdown-menu";
 
 export type AgencyData = {
+  orgId?: string;
+  entitlement?: AgencyEntitlements;
+  ownerTerm?: { price: string; currency: string; cancellationScheduled: boolean };
   name: string;
   organization: string;
   current: string;
   role: string;
-  plan?: { name: string; limit: number };
+  plan?: { name: string; limit: number; recordedProjects?: string };
   active: number;
   approvals: number;
   pending: number | null;
@@ -109,7 +114,7 @@ function watchHash(callback: () => void) {
   return () => window.removeEventListener("hashchange", callback);
 }
 const ignoreHash = () => () => {};
-function Sidebar({ data: d, demo }: { data: AgencyData; demo: boolean }) {
+function Sidebar({ data: d, demo, planView }: { data: AgencyData; demo: boolean; planView: boolean }) {
   const hash = useSyncExternalStore(
     demo ? ignoreHash : watchHash,
     () => window.location.hash || "#dashboard",
@@ -145,8 +150,8 @@ function Sidebar({ data: d, demo }: { data: AgencyData; demo: boolean }) {
           return !demo && allowed[key] ? (
             <a
               key={key}
-              aria-current={allowed[key] === hash ? "location" : undefined}
-              href={allowed[key]}
+              aria-current={!planView && allowed[key] === hash ? "location" : undefined}
+              href={planView ? dashboardHref(d, allowed[key]) : allowed[key]}
             >
               {content}
             </a>
@@ -162,32 +167,41 @@ function Sidebar({ data: d, demo }: { data: AgencyData; demo: boolean }) {
             </span>
           );
         })}
-        {!demo && <SlidingIndicator active={hash} vertical />}
+        {!demo && !planView && <SlidingIndicator active={hash} vertical />}
       </nav>
       {d.plan && (
         <div className="usage">
           Active Projects
           <span>
-            {d.active} / {d.plan.limit}
+            {demo ? d.active : d.plan.recordedProjects ?? "Unavailable"} / {d.plan.limit}
           </span>
-          <progress
+          {(demo || d.plan.recordedProjects !== undefined) && <progress
             aria-label="Active projects"
-            value={d.active}
-            max={d.plan.limit}
-          />
+            value={demo ? d.active : d.plan.recordedProjects === undefined ? undefined : Math.min(Number(d.plan.recordedProjects), d.plan.limit)}
+            max={d.plan.limit || 1}
+          />}
           {d.plan.name}
         </div>
       )}
+      {!demo && <Link className="mx-3 mb-3 block py-2 text-sm underline underline-offset-4" href={planHref(d)} aria-current={planView ? "page" : undefined}>Plan &amp; usage</Link>}
     </aside>
   );
 }
 
+function planHref(data: AgencyData) {
+  return "/agency/settings/billing" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
+}
+function dashboardHref(data: AgencyData, hash: string) {
+  return "/agency/dashboard" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "") + hash;
+}
 export function Agency({
   data: d,
   demo = false,
+  planView = false,
 }: {
   data: AgencyData;
   demo?: boolean;
+  planView?: boolean;
 }) {
   const [days, setDays] = useState("30");
   const activities = d.activity.filter(
@@ -220,18 +234,19 @@ export function Agency({
           Skip to content
         </a>
       )}
-      <Sidebar data={d} demo={demo} />
+      <Sidebar data={d} demo={demo} planView={planView} />
       <div className="min-w-0">
         <div className="workspace-bar">
           <div className="mobile-nav">
             <Menu
               label="Navigation"
               links={{
-                Dashboard: "#dashboard",
-                Projects: "#projects",
-                Approvals: "#approvals",
-                "Change Orders": "#orders",
-                Revenue: "#quotations",
+                Dashboard: planView ? dashboardHref(d, "#dashboard") : "#dashboard",
+                Projects: planView ? dashboardHref(d, "#projects") : "#projects",
+                Approvals: planView ? dashboardHref(d, "#approvals") : "#approvals",
+                "Change Orders": planView ? dashboardHref(d, "#orders") : "#orders",
+                Revenue: planView ? dashboardHref(d, "#quotations") : "#quotations",
+                "Plan & usage": planHref(d),
                 "Switch workspace": "/select-workspace",
               }}
             >
@@ -292,6 +307,9 @@ export function Agency({
               <DropdownMenuItem asChild>
                 <Link href="/select-workspace">Switch workspace</Link>
               </DropdownMenuItem>
+              {!demo && <DropdownMenuItem asChild>
+                <Link href={planHref(d)}>Plan &amp; usage</Link>
+              </DropdownMenuItem>}
               {!demo && (
                 <AuthForm compact action="logout" title="Sign out" menu />
               )}
@@ -303,6 +321,7 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
+          {planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>
@@ -473,6 +492,7 @@ export function Agency({
               </section>
             </div>
           </div>
+          </>}
         </div>
       </div>
     </div>

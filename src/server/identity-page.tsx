@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { Agency } from "@/components/agency";
+import { PlanUsageStatus } from "@/components/plan-usage";
 import { agencyData } from "./agency-dashboard";
 import "server-only";
 import { createHash } from "node:crypto";
@@ -36,6 +38,7 @@ const protectedPages = [
   "select-workspace",
   "agency/onboarding",
   "agency/dashboard",
+  "agency/settings/billing",
   "client/dashboard",
   "invite",
 ];
@@ -188,6 +191,11 @@ export async function IdentityPage({
   if (!selected) redirect("/select-workspace");
   if (["owner", "admin"].includes(selected.member_role) && !user.challenged)
     redirect("/mfa");
+  if (path === "agency/settings/billing") return (
+    <Suspense fallback={<PlanUsageStatus state="loading" />}>
+      <AgencyPlanPage user={user} orgId={selected.org} />
+    </Suspense>
+  );
   if (!client) return <Agency data={await agencyData(user, selected.org)} />;
   const rows = await withLocalTransaction(
     roleUrl("client"),
@@ -313,4 +321,12 @@ async function Security({
       </section>
     </main>
   );
+}
+
+async function AgencyPlanPage({ user, orgId }: { user: Identity; orgId: string }) {
+  const data = await agencyData(user, orgId, true).catch(() => null);
+  if (!data) {
+    return <PlanUsageStatus state="error" retryHref={"/agency/settings/billing?org=" + encodeURIComponent(orgId)} />;
+  }
+  return <Agency data={data} planView />;
 }

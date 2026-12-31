@@ -286,6 +286,75 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
         )
       ).rows,
     ).toEqual([{ plan_code: "growth" }]);
+    const planPath = "/agency/settings/billing?org=" + org;
+    await page.locator(".agency-sidebar").getByRole("link", { name: "Plan & usage" }).click();
+    await expect(page).toHaveURL(new RegExp("/agency/settings/billing"));
+    await expect(page.getByRole("heading", { name: "Plan & usage" })).toBeVisible();
+    await expect(page.getByText("Active trial", { exact: true })).toBeVisible();
+    await expect(page.getByText(/INR 2,499.00 \/ month/)).toBeVisible();
+    await expect(page.getByText("1 / 10", { exact: true })).toBeVisible();
+    await expect(page.getByText("0 / 50", { exact: true }).last()).toBeVisible();
+    await expect(page.getByText("0 GB / 50 GB", { exact: true })).toBeVisible();
+    await expect(page.getByText("0 / 250", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Compare plans" })).toBeVisible();
+    for (const width of [1600, 768, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+      expect.soft(scan.violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
+    }
+    await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.getByRole("heading", { name: "Resource usage" })).toBeVisible();
+    const darkScan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect.soft(darkScan.violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
+    await page.getByRole("button", { name: "Switch to light mode" }).click();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await sql.query("BEGIN");
+    const memberTenant = await createTenantFixture(sql, "plan-member");
+    await sql.query(
+      "insert into memberships(org_id,id,user_id,role,status,joined_at,created_by) select $1,$2,id,'manager','enabled',now(),$3 from auth_users where email=$4",
+      [memberTenant.orgId, randomUUID(), memberTenant.identities.owner.actorId, email],
+    );
+    await sql.query("COMMIT");
+    const memberPlan = "/agency/settings/billing?org=" + memberTenant.orgId;
+    await page.goto(memberPlan);
+    await expect(page.getByRole("heading", { name: "Plan unavailable" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Compare plans" })).toHaveCount(0);
+    const subscription = randomUUID(), term = randomUUID();
+    const start = new Date(Date.now() - 15 * 86400000), end = new Date(start.getTime() + 14 * 86400000);
+    await sql.query("BEGIN");
+    await sql.query("insert into subscriptions(org_id,id,status,trial_started_at,trial_ends_at,current_term_id) values($1,$2,'trialing',$3,$4,$5)", [memberTenant.orgId, subscription, start, end, term]);
+    await sql.query("insert into subscription_terms(org_id,id,subscription_id,plan_version_id,mode,period_start,period_end,effective_at) select $1,$2,$3,id,'trial',$4,$5,$4 from plan_versions where plan_code='growth' order by revision desc limit 1", [memberTenant.orgId, term, subscription, start, end]);
+    await sql.query("COMMIT");
+    await page.goto(memberPlan);
+    await expect(page.getByText("Expired", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Restricted access" })).toBeVisible();
+    await expect(page.getByText(/Usage unavailable/)).toHaveCount(4);
+    await expect(page.getByText(/Contact your organization owner/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Compare plans" })).toHaveCount(0);
+    // Simulate paid fixture terms in the isolated database, without billing calls.
+    for (const target of [org, memberTenant.orgId]) {
+      const paidTerm = randomUUID();
+      await sql.query("BEGIN");
+      await sql.query(`insert into subscription_terms(org_id,id,subscription_id,plan_version_id,price_id,mode,period_start,period_end,effective_at,supersedes_term_id)
+        select s.org_id,$2,s.id,v.id,p.id,'paid',now(),now()+interval '30 days',now(),s.current_term_id
+        from subscriptions s join plan_versions v on v.plan_code='growth'
+        join plan_prices p on p.plan_version_id=v.id and p.region='india'
+        where s.org_id=$1 order by v.revision desc,p.price_revision desc limit 1`, [target, paidTerm]);
+      await sql.query("update subscriptions set current_term_id=$2,status='active' where org_id=$1", [target,paidTerm]);
+      await sql.query("COMMIT");
+    }
+    await page.goto(planPath);
+    await expect(page.getByText("Active subscription", { exact: true })).toBeVisible();
+    await expect(page.getByText("Current term price (owner only)")).toBeVisible();
+    await expect(page.getByText(/INR.*2,499/).last()).toBeVisible();
+    await page.goto(memberPlan);
+    await expect(page.getByText("Active subscription", { exact: true })).toBeVisible();
+    await expect(page.getByText("Current term price (owner only)")).toHaveCount(0);
+    await expect(page.getByText(/INR.*2,499/)).toHaveCount(0);
+    await page.goto("/agency/settings/billing?org=" + randomUUID());
+    await expect(page).toHaveURL(/select-workspace$/);
     await page.goto("/account");
     await expect(page.locator(".theme-toggle")).toHaveCount(1);
     await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
@@ -299,7 +368,7 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await post("onboard", input, 403);
     await post("link", {}, 403);
     await post("logout");
-    await page.goto(a.next);
+    await page.goto(planPath);
     await expect(page).toHaveURL(/login$/);
     await post("forgot", { email });
     const reset = await message(email, "Reset");
@@ -369,6 +438,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
           page.getByText(/Illustrative assigned project/),
         ).toBeVisible();
         await expect(page.getByText(/unassigned project/)).toHaveCount(0);
+        await page.goto("/agency/settings/billing?org=" + tenant.orgId);
+        await expect(page).toHaveURL(/select-workspace$/);
         await page.request.get("/invite/" + raw);
         expect((await post("accept", { accepted: true })).next).toBe(
           result.next,
