@@ -44,6 +44,7 @@ Use these specifications and their recorded approvals. Flag conflicts, unresolve
 - Follow the Liquid Commitment references in DESIGN.md. Reuse the shared shell and HTML dashboard with isolated illustrative data for marketing. Keep cinematic effects off operational screens.
 - Keep keyboard focus visible, express urgency in words, prevent button wrap and page overflow at 320 px, and use legible weights, slashed zeros for identifiers, mobile svh and hanging quotes where appropriate. Limit rules, ease related hues, tint shadows, extend highlights deliberately and fade layered groups together.
 - Measure motion on device. Target 60 fps, simplify below 24 fps, pause offscreen and on hidden tabs, respect reduced motion and provide a static fallback. Dispose of render resources and verify responsive behavior in Playwright.
+- Use native thin theme-aware scrollbars, an accessible compact sun/moon switch on the landing page and authorized workspaces, and restrained eased indicators for existing navigation and filters. Preserve the Editorial Wordmark Marquee as audience typography with pause controls and reduced-motion text. Verify metadata, and enable indexing only for the approved public HTTPS origin.
 
 ## Delivery and approval
 
