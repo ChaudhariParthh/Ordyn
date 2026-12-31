@@ -106,6 +106,20 @@
       "when": 1798646400014,
       "tag": "0014_atomic_usage_accounting",
       "breakpoints": false
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798646400015,
+      "tag": "0015_subscription_lifecycle",
+      "breakpoints": false
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798646400016,
+      "tag": "0016_cancellation_deadline_guard",
+      "breakpoints": false
     }
   ]
 }

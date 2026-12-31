@@ -149,11 +149,11 @@ export async function agencyData(
         organization: org.name,
         role: org.role,
         current: String(Date.now()),
-        plan: entitlement.state === "active" || entitlement.state === "trialing"
+        plan: entitlement.state === "active" || entitlement.state === "trialing" || entitlement.state === "grace"
           ? {
               name:
                 label(entitlement.planCode) +
-                (entitlement.state === "trialing" ? " trial" : " plan"),
+                (entitlement.state === "trialing" ? " trial" : entitlement.state === "grace" ? " grace period" : " plan"),
               limit: entitlement.limits.activeProjects,
             }
           : undefined,

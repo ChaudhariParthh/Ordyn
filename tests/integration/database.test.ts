@@ -171,7 +171,7 @@ describe("runtime role isolation", () => {
       await bindScope(tx,identity(b,"owner"));
       expect((await tx.execute(query)).rows).toEqual([]);
       await expect(readAgencyEntitlements(tx,a.orgId,"india")).rejects.toThrow("Scope unavailable");
-      expect(await readAgencyEntitlements(tx,b.orgId,"international")).toEqual({state:"unavailable"});
+      expect(await readAgencyEntitlements(tx,b.orgId,"international")).toMatchObject({state:"unavailable",access:{canRead:true,canExport:true}});
     });
     await clientDb.transaction(async tx => {
       await bindScope(tx,identity(a,"reviewer","client",a.projectId));

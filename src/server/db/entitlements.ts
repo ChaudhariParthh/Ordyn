@@ -101,9 +101,34 @@ const metricLimits = {
   ai_successes: "monthlyAi",
 } as const;
 
-export function resolveEntitlementSummary(row: unknown, databaseTime: Date) {
+const lifecycleSchema = z.object({
+  state: z.enum(["trialing", "active", "grace", "expired", "cancelled", "restricted", "terminated", "unavailable"]),
+  new_work: z.boolean(),
+  grace_until: stamp.nullable(),
+  restriction_started_at: stamp.nullable(),
+  decision_until: stamp.nullable(),
+  export_until: stamp.nullable(),
+  can_read: z.literal(true),
+  can_export: z.boolean(),
+  can_manage_billing: z.boolean(),
+}).refine(policy => !policy.new_work || ["trialing", "active", "grace"].includes(policy.state));
+
+export function resolveEntitlementSummary(row: unknown, databaseTime: Date, lifecycleRow: unknown) {
+  const lifecycle = lifecycleSchema.safeParse(lifecycleRow);
   const parsed = summarySchema.safeParse(row);
-  if (!parsed.success) return { state: "unavailable" } as const;
+  if (!lifecycle.success) return { state: "unavailable" } as const;
+  const policy = lifecycle.data;
+  const access = {
+    canRead: policy.can_read,
+    canExport: policy.can_export,
+    canManageBilling: policy.can_manage_billing,
+    graceUntil: policy.grace_until,
+    restrictedAt: policy.restriction_started_at,
+    decisionUntil: policy.decision_until,
+    exportUntil: policy.export_until,
+  };
+  if (policy.state === "terminated") return { state: "terminated", access } as const;
+  if (!parsed.success || policy.state === "unavailable") return { state: "unavailable", access } as const;
   const term = parsed.data;
   const start = Date.parse(term.period_start);
   const end = Date.parse(term.period_end);
@@ -113,14 +138,15 @@ export function resolveEntitlementSummary(row: unknown, databaseTime: Date) {
         end - start !== trialPolicy.trialDays * 86400000)) ||
       (term.status === "trialing" && term.mode !== "trial") ||
       (term.status === "active" && term.mode !== "paid") ||
+      (policy.state === "trialing" && (term.status !== "trialing" || now >= end)) ||
+      (policy.state === "active" && (term.status !== "active" || now >= end)) ||
+      (policy.state === "grace" && (term.status !== "past_due" || term.mode !== "paid" ||
+        !policy.grace_until || Date.parse(policy.grace_until) <= now)) ||
       new Set(term.usage.map(counter => counter.metric)).size !== term.usage.length) {
-    return { state: "unavailable" } as const;
+    return { state: "unavailable", access } as const;
   }
   const resourceLimits = limits(term);
-  const state = now >= end ? "expired" :
-    term.status === "trialing" ? "trialing" :
-    term.status === "active" ? "active" : "restricted";
-  const newWorkEligible = state === "active" || state === "trialing";
+  const state = policy.state;
   const usage = term.usage.map(counter => {
     const limit = BigInt(resourceLimits[metricLimits[counter.metric]]);
     const total = BigInt(counter.committed) + BigInt(counter.reserved);
@@ -133,6 +159,7 @@ export function resolveEntitlementSummary(row: unknown, databaseTime: Date) {
   });
   return {
     state,
+    access,
     planCode: term.plan_code,
     planVersionId: term.plan_version_id,
     subscriptionStatus: term.status,
@@ -142,14 +169,13 @@ export function resolveEntitlementSummary(row: unknown, databaseTime: Date) {
     limits: resourceLimits,
     usage,
     clientCollaboratorsIncluded: true,
-    // These are plan eligibility flags. Domain authorization and the future
-    // transactional quota/lifecycle checks are independent requirements.
+    // Plan eligibility flags are not domain or project authorization.
     features: {
-      newWorkEligible,
+      newWorkEligible: policy.new_work,
       scopeAndApprovals: true,
       revenueReports: true,
       auditHistory: true,
-      authorizedExports: true,
+      authorizedExports: policy.can_export,
       aiEnabled: false,
     },
   } as const;
@@ -159,16 +185,26 @@ export async function readAgencyEntitlements(tx: Executor, orgId: string, region
   const organization = z.uuid().parse(orgId);
   const requestedRegion = regionSchema.parse(region);
   const { rows } = await tx.execute(sql`
-    SELECT ordyn_private.agency_role(${organization}::uuid) IS NOT NULL AS allowed,
-      statement_timestamp() AS database_time
+    SELECT ordyn_private.agency_role(${organization}::uuid) AS role
   `);
-  if (rows[0]?.allowed !== true) throw Error("Scope unavailable for the current session");
+  const role = rows[0]?.role;
+  if (typeof role !== "string") throw Error("Scope unavailable for the current session");
+  // Normal scoped owner/admin access persists any effective local restriction.
+  // A member reads the same clock-derived policy without mutation privileges.
+  if (role === "owner" || role === "admin") {
+    await tx.execute(sql`SELECT ordyn_private.agency_reconcile_lifecycle(${organization}::uuid)`);
+  }
+  const { rows: policies } = await tx.execute(sql`
+    SELECT p.*,statement_timestamp() AS database_time
+    FROM ordyn_private.agency_lifecycle_summary(${organization}::uuid) p
+  `);
+  if (policies.length !== 1) throw Error("Scope unavailable for the current session");
   const { rows: summaries } = await tx.execute(sql`
     SELECT * FROM ordyn_private.agency_entitlement_summary(${organization}::uuid)
   `);
-  const databaseTime = new Date(stamp.parse(rows[0].database_time));
-  const result = resolveEntitlementSummary(summaries.length === 1 ? summaries[0] : undefined, databaseTime);
-  if (result.state === "unavailable") return result;
+  const databaseTime = new Date(stamp.parse(policies[0].database_time));
+  const result = resolveEntitlementSummary(summaries.length === 1 ? summaries[0] : undefined, databaseTime, policies[0]);
+  if (result.state === "unavailable" || result.state === "terminated") return result;
   const catalog = await readPublishedCatalog(tx, requestedRegion);
   // A historical term retains its frozen limits even if its version is retired.
   // The regional quote is only a published catalog price for that exact version.
