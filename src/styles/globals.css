@@ -55,7 +55,8 @@
   --page-inset: 1rem;
   --overlay-shadow: 0 16px 40px rgb(11 13 16 / 18%);
   --preview-shadow: 0 8px 24px rgb(11 13 16 / 12%);
-  --feedback-duration: 140ms;
+  --feedback-duration: 200ms;
+  --motion-ease: cubic-bezier(.2,.75,.25,1);
   color-scheme: light;
 }
 
@@ -154,7 +155,21 @@
   }
 
   button:disabled { cursor: not-allowed; }
-  html { scrollbar-color: var(--input) var(--background); scroll-padding: 1rem; }
+  html { scroll-padding: 1rem; }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 64%, var(--surface)) transparent;
+  }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--muted-foreground) 64%, var(--surface));
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover { background-color: var(--muted-foreground); }
+  button, [role="button"] { white-space: nowrap; }
 }
 
 @layer components {
@@ -203,5 +218,5 @@
 }
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; }
-  html { scrollbar-color: auto; }
+  * { scrollbar-color: auto; }
 }

@@ -86,7 +86,7 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(320);
-    await expect(page.getByLabel("Appearance")).toHaveCount(0);
+    await expect(page.locator(".theme-toggle")).toHaveCount(0);
     await page.locator("input[name=password]").fill("Password123456");
     await expect(page.getByText("Weak password")).toBeVisible();
     await page.getByRole("button", { name: "Show password" }).click();
@@ -130,6 +130,17 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       .getByRole("button", { name: "Accept terms and privacy notice" })
       .click();
     await expect(page).toHaveURL(/select-workspace$/);
+    // An expired session must return to sign-in even if its cookie is present.
+    await sql.query(
+      "update auth_sessions set expires_at=now()-interval '1 second' where user_id=$1",
+      [unconsentedId],
+    );
+    await page.goto("/agency/dashboard");
+    await expect(page).toHaveURL(/login$/);
+    await page.goto("/signup");
+    await expect(
+      page.getByRole("heading", { name: "Create your account" }),
+    ).toBeVisible();
     await post("logout");
     await new Promise((r) => setTimeout(r, 10100));
     await post("login", { email, password }, 400);
@@ -160,6 +171,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await page.goto(a.next);
     await expect(page.getByText("No projects available yet.")).toBeVisible();
     await expect(page.getByText("Growth trial")).toBeVisible();
+    await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
+    await expect(page.locator(".workspace-bar .theme-toggle .theme-moon")).toBeVisible();
     for (const width of [1600, 768, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(
@@ -168,6 +181,19 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBe(width);
+      if (width === 320) {
+        const theme = await page
+          .locator(".workspace-bar .theme-toggle")
+          .boundingBox();
+        const profile = await page
+          .getByRole("button", { name: /Profile/ })
+          .boundingBox();
+        expect(
+          Math.abs(
+            theme!.y + theme!.height / 2 - profile!.y - profile!.height / 2,
+          ),
+        ).toBeLessThan(4);
+      }
       await page.screenshot({
         path: test.info().outputPath("agency-" + width + ".png"),
         fullPage: true,
@@ -180,6 +206,21 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
         .toEqual([]);
     }
     await page.setViewportSize({ width: 1600, height: 900 });
+    await page
+      .locator(".agency-sidebar")
+      .getByRole("link", { name: "Projects", exact: true })
+      .click();
+    await expect(
+      page
+        .locator(".agency-sidebar")
+        .getByRole("link", { name: "Projects", exact: true }),
+    ).toHaveAttribute("aria-current", "location");
+    await page.goBack();
+    await expect(
+      page
+        .locator(".agency-sidebar")
+        .getByRole("link", { name: "Dashboard", exact: true }),
+    ).toHaveAttribute("aria-current", "location");
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("searchbox")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -188,14 +229,23 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       page.getByRole("menuitem", { name: "Sign out" }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.evaluate(() => localStorage.setItem("ordyn-theme", "dark"));
-    await page.reload();
+    await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(
+      page.locator(".segments .sliding-indicator").first(),
+    ).toHaveCSS("background-color", "rgb(255, 171, 119)");
     await page.screenshot({
       path: test.info().outputPath("agency-dark.png"),
       fullPage: true,
     });
-    await page.evaluate(() => localStorage.setItem("ordyn-theme", "light"));
-    await page.reload();
+    await page.goto("/");
+    await expect(page.locator(".atelier-cord-slot")).toHaveCount(1);
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.goto(a.next);
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
+    await page.getByRole("button", { name: "Switch to light mode" }).click();
+    await expect(page.locator("html")).toHaveClass(/light/);
 
     await expect(page.getByText("No projects available yet.")).toBeVisible();
     const org = new URL(a.next, baseURL).searchParams.get("org");
@@ -208,10 +258,11 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       ).rows,
     ).toEqual([{ plan_code: "growth" }]);
     await page.goto("/account");
-    await expect(page.getByLabel("Appearance")).toHaveCount(1);
+    await expect(page.locator(".theme-toggle")).toHaveCount(1);
+    await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
     await page.goto("/agency/dashboard?org=" + randomUUID());
     await expect(page).toHaveURL(/select-workspace$/);
-    await expect(page.getByLabel("Appearance")).toHaveCount(0);
+    await expect(page.locator(".theme-toggle")).toHaveCount(0);
     await sql.query(
       "update auth_sessions set created_at=now()-interval '11 minutes' where user_id=(select id from auth_users where email=$1)",
       [email],
@@ -278,6 +329,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       if (state === "pending") {
         await page.goto(result.next);
         await expect(page.getByText("Assigned projects")).toBeVisible();
+        await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
+        await expect(page.locator(".workspace-bar .theme-toggle .theme-moon")).toBeVisible();
         await page.screenshot({
           path: test.info().outputPath("client.png"),
           fullPage: true,

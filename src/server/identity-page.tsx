@@ -8,7 +8,7 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { AuthForm } from "@/components/auth-form";
 import { Logo } from "@/components/identity";
-import { ThemeSelect } from "@/components/theme-provider";
+import { ThemeToggle } from "@/components/theme-provider";
 import {
   identity,
   limit,
@@ -88,7 +88,11 @@ export async function IdentityPage({
     );
   }
   if (Object.hasOwn(forms, path)) {
-    if (user && (["login", "signup"].includes(path) || (user.challenged && ["mfa", "recovery"].includes(path))))
+    if (
+      user &&
+      (["login", "signup"].includes(path) ||
+        (user.challenged && ["mfa", "recovery"].includes(path)))
+    )
       redirect("/select-workspace");
     const [action, title] = forms[path];
     return (
@@ -103,7 +107,13 @@ export async function IdentityPage({
     );
   }
   if (!user) redirect("/login");
-  if (path === "account") return <Security user={user} showAppearance={(await workspaces(user)).length > 0} />;
+  if (path === "account")
+    return (
+      <Security
+        user={user}
+        showAppearance={(await workspaces(user)).length > 0}
+      />
+    );
   if (invite && ["invite", "select-workspace"].includes(path)) {
     const raw = (await cookies()).get("ordyn-invite")!.value;
     const { rows } = await db().query(
@@ -208,6 +218,7 @@ export async function IdentityPage({
           <Link className="ml-auto" href="/account">
             Account
           </Link>
+          <ThemeToggle />
           <AuthForm compact action="logout" title="Sign out" />
         </header>
         <main>
@@ -240,7 +251,13 @@ export async function IdentityPage({
     </div>
   );
 }
-async function Security({ user, showAppearance }: { user: Identity; showAppearance: boolean }) {
+async function Security({
+  user,
+  showAppearance,
+}: {
+  user: Identity;
+  showAppearance: boolean;
+}) {
   const sessions = await db().query(
     "select id,created_at from auth_sessions where user_id=$1 and expires_at>now() order by created_at desc limit 20",
     [user.actorId],
@@ -251,7 +268,7 @@ async function Security({ user, showAppearance }: { user: Identity; showAppearan
       <section className="panel">
         <h1 className="page-heading">Account security</h1>
         <p>{user.email}</p>
-        {showAppearance && <ThemeSelect />}
+        {showAppearance && <ThemeToggle />}
         <Link href="/select-workspace">Workspaces</Link>
         {!user.enrolled ? (
           <Link href="/mfa">Enable two-factor authentication</Link>
