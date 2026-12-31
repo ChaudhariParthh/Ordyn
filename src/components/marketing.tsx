@@ -405,7 +405,7 @@ export function Marketing({
   page?: string;
   segment?: string;
 }) {
-  const [paused, setPaused] = useState(false);
+  const [paused] = useState(false);
   const home = !page,
     product = page === "features";
   const info = Object.hasOwn(information, page) ? page as InformationPage : undefined;
