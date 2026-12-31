@@ -15,7 +15,7 @@ const common = {
   "Cache-Control": "private, no-store",
   "Referrer-Policy": "no-referrer",
 };
-function reply(data: object, status = 200, source?: Response) {
+function reply(data: object, status = 200, source?: Response, errorCode?: string, details?: object) {
   const requestId = crypto.randomUUID();
   const codes: Record<number, string> = {
     400: "INVALID_INPUT",
@@ -34,9 +34,10 @@ function reply(data: object, status = 200, source?: Response) {
           ok: false,
           requestId,
           error: {
-            code: codes[status],
+            code: errorCode ?? codes[status],
             message: "error" in data ? data.error : "Request failed",
             retryable: status === 429 || status === 503,
+            ...(details ? { details } : {}),
           },
         };
   const r = NextResponse.json(result, { status, headers: common });
@@ -452,6 +453,34 @@ export async function POST(req: NextRequest, { params }: Context) {
   } catch (error) {
     if (error instanceof z.ZodError || error instanceof SyntaxError)
       return fail();
+    if (error && typeof error === "object" && "code" in error && error.code === "P0001" && "message" in error) {
+      if (error.message === "QUOTA_EXCEEDED") {
+        // Surface only validated quota fields after the database command has
+        // checked the invitation identity and organization.
+        const quota = z.object({
+          metric: z.enum(["agency_seats", "active_projects", "storage_bytes", "ai_successes"]),
+          limit: z.string().regex(/^\d+$/),
+          committed: z.string().regex(/^\d+$/),
+          reserved: z.string().regex(/^\d+$/),
+          periodStart: z.iso.datetime({ offset: true }).nullable(),
+          periodEnd: z.iso.datetime({ offset: true }).nullable(),
+        });
+        let details;
+        if ("detail" in error && typeof error.detail === "string") {
+          try {
+            const parsed = quota.safeParse(JSON.parse(error.detail));
+            if (parsed.success) details = parsed.data;
+          } catch {
+            // A malformed detail must never expose raw database information.
+          }
+        }
+        return reply({ error: "The organization has reached its plan limit." }, 409, undefined, "QUOTA_EXCEEDED", details);
+      }
+      if (error.message === "SUBSCRIPTION_RESTRICTED")
+        return reply({ error: "The organization cannot add agency members under its current subscription." }, 403, undefined, "RESTRICTED");
+      if (error.message === "QUOTA_UNAVAILABLE")
+        return reply({ error: "The organization’s plan capacity is unavailable." }, 503, undefined, "CAPACITY_UNAVAILABLE");
+    }
     if (
       error &&
       typeof error === "object" &&
