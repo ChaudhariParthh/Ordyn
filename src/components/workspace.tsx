@@ -22,12 +22,16 @@ import {
   DialogTrigger,
   DialogTitle,
   DialogDescription,
+  DialogClose,
 } from "./ui/dialog";
 import { Logo, Menu } from "./identity";
 import { metrics, figures, sections } from "./illustrations";
 import type { Pages, Screen } from "./screens";
 
 import { Data } from "./records";
+import { SlidingIndicator } from "./sliding-indicator";
+import { useSelectedLayoutSegment } from "next/navigation";
+import type { ReactNode } from "react";
 function Find({ pages }: { pages: Pages }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [query, set] = useState("");
@@ -70,13 +74,15 @@ function Find({ pages }: { pages: Pages }) {
         />
         <div className="grid max-h-[45vh] overflow-auto">
           {matches.map(([key, p]) => (
-            <Link
-              className="p-3 hover:bg-muted focus-visible:-outline-offset-2"
-              key={key}
-              href={key}
-            >
-              {p.title}
-            </Link>
+            <DialogClose asChild key={key}>
+              <Link
+                className="p-3 hover:text-ring focus-visible:-outline-offset-2"
+                href={key}
+                onClick={() => set("")}
+              >
+                {p.title}
+              </Link>
+            </DialogClose>
           ))}
           {!matches.length && (
             <p role="status">No results. Try another name.</p>
@@ -322,12 +328,63 @@ function Detail({ page }: { page: Screen }) {
 export function Workspace({
   client,
   pages,
-  screen,
+  children,
 }: {
   client: boolean;
   pages: Pages;
-  screen: string;
+  children: ReactNode;
 }) {
+  const screen = useSelectedLayoutSegment() ?? "dashboard";
+  const agencyGroups: Record<string, string> = {
+    "new-project": "projects",
+    "edit-project": "projects",
+    "new-client": "clients",
+    contact: "clients",
+    authority: "clients",
+    agreement: "scope",
+    versions: "scope",
+    original: "scope",
+    "edit-scope": "scope",
+    "scope-preview": "scope",
+    deliverables: "projects",
+    submit: "projects",
+    revisions: "projects",
+    review: "approvals",
+    decision: "approvals",
+    revision: "approvals",
+    requests: "orders",
+    "new-request": "orders",
+    "new-order": "orders",
+    "quote-preview": "orders",
+    "order-history": "orders",
+    financials: "revenue",
+    ledger: "revenue",
+    record: "revenue",
+    subscription: "settings",
+    audit: "settings",
+  };
+  const clientGroups: Record<string, string> = {
+    dashboard: "projects",
+    scope: "agreement",
+    versions: "agreement",
+    original: "agreement",
+    "scope-review": "agreement",
+    review: "deliverables",
+    revision: "deliverables",
+    decision: "approvals",
+    orders: "requests",
+    "new-request": "requests",
+    "quote-review": "requests",
+  };
+  const selected = /^project\d+$/.test(screen)
+    ? client
+      ? "project0"
+      : "projects"
+    : /^order\d+$/.test(screen)
+      ? client
+        ? "requests"
+        : "orders"
+      : ((client ? clientGroups[screen] : agencyGroups[screen]) ?? screen);
   const nav = Object.fromEntries(sections.map(([title, key]) => [title, key]));
   const clientNav = {
     Projects: "projects",
@@ -363,7 +420,13 @@ export function Workspace({
             {sections.map(([title, key, Icon]) => (
               <Link
                 key={key}
-                aria-current={key === screen ? "page" : undefined}
+                aria-current={
+                  key === selected
+                    ? key === screen
+                      ? "page"
+                      : "location"
+                    : undefined
+                }
                 href={key}
               >
                 <Icon />
@@ -371,6 +434,7 @@ export function Workspace({
                 {key === "approvals" && <b>3</b>}
               </Link>
             ))}
+            <SlidingIndicator active={selected} vertical />
           </nav>
           <div className="usage">
             Active Projects <span>4 / 50</span>
@@ -435,21 +499,37 @@ export function Workspace({
               <Link
                 key={key}
                 href={key}
-                aria-current={screen === key ? "page" : undefined}
+                aria-current={
+                  selected === key
+                    ? screen === key
+                      ? "page"
+                      : "location"
+                    : undefined
+                }
               >
                 {label}
               </Link>
             ))}
+            <SlidingIndicator active={selected} underline />
           </nav>
         )}
-        <main id="main">
-          {screen === "dashboard" ? (
-            <Dashboard client={client} pages={pages} />
-          ) : (
-            <Detail page={pages[screen]} />
-          )}
-        </main>
+        <main id="main">{children}</main>
       </div>
     </div>
+  );
+}
+export function PreviewContent({
+  client,
+  pages,
+  screen,
+}: {
+  client: boolean;
+  pages: Pages;
+  screen: string;
+}) {
+  return screen === "dashboard" ? (
+    <Dashboard client={client} pages={pages} />
+  ) : (
+    <Detail key={screen} page={pages[screen]} />
   );
 }

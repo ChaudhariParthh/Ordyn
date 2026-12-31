@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import type { Screen } from "./screens";
+import { SlidingIndicator } from "./sliding-indicator";
 export function Data({
   page,
   compact = false,
@@ -15,6 +16,27 @@ export function Data({
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("All");
   const [sort, setSort] = useState({ index: -1, dir: 1 });
+  const body = useRef<HTMLTableSectionElement>(null);
+  const previousStatus = useRef(status);
+  useLayoutEffect(() => {
+    const changed = previousStatus.current !== status;
+    previousStatus.current = status;
+    if (
+      !changed ||
+      !body.current ||
+      body.current.closest(".model") ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const animation = body.current.animate(
+      [
+        { opacity: 0.6, transform: "translateY(5px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 200, easing: "cubic-bezier(.2,.75,.25,1)" },
+    );
+    return () => animation.cancel();
+  }, [status]);
   const { rows = [], columns = [], targets = [], title } = page;
   const options = columns.includes("Status")
     ? dashboard && title === "Projects" && !rows.length
@@ -76,6 +98,7 @@ export function Data({
                   </span>
                 </button>
               ))}
+              <SlidingIndicator active={status} underline />
             </div>
           )
         )}
@@ -128,7 +151,7 @@ export function Data({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {!results.length && (
               <tr>
                 <td colSpan={columns.length} className="empty-row">

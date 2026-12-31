@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { Logo, Menu } from "./identity";
 import { AuthForm } from "./auth-form";
+import { ThemeToggle } from "./theme-provider";
+import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
 import { metrics, sections } from "./navigation";
 import {
@@ -73,7 +75,7 @@ function SearchWorkspace({ data }: { data: AgencyData }) {
         aria-keyshortcuts="Control+k Meta+k"
       >
         <Search />
-        <span>Search projects, clients, approvals…</span>
+        <span>Search projects, clients, change orders…</span>
         <kbd>Ctrl K</kbd>
         <span className="sr-only">Search workspace</span>
       </DialogTrigger>
@@ -102,7 +104,17 @@ function SearchWorkspace({ data }: { data: AgencyData }) {
   );
 }
 
+function watchHash(callback: () => void) {
+  window.addEventListener("hashchange", callback);
+  return () => window.removeEventListener("hashchange", callback);
+}
+const ignoreHash = () => () => {};
 function Sidebar({ data: d, demo }: { data: AgencyData; demo: boolean }) {
+  const hash = useSyncExternalStore(
+    demo ? ignoreHash : watchHash,
+    () => window.location.hash || "#dashboard",
+    () => "#dashboard",
+  );
   const allowed: Record<string, string> = {
     dashboard: "#dashboard",
     projects: "#projects",
@@ -133,17 +145,24 @@ function Sidebar({ data: d, demo }: { data: AgencyData; demo: boolean }) {
           return !demo && allowed[key] ? (
             <a
               key={key}
-              aria-current={key === "dashboard" ? "page" : undefined}
+              aria-current={allowed[key] === hash ? "location" : undefined}
               href={allowed[key]}
             >
               {content}
             </a>
           ) : (
-            <span key={key} aria-disabled="true" title="Not available yet">
+            <span
+              key={key}
+              role="link"
+              aria-disabled="true"
+              aria-label={label + " — not available yet"}
+              title="Not available yet"
+            >
               {content}
             </span>
           );
         })}
+        {!demo && <SlidingIndicator active={hash} vertical />}
       </nav>
       {d.plan && (
         <div className="usage">
@@ -252,6 +271,7 @@ export function Agency({
               )}
             </DialogContent>
           </Dialog>
+          {!demo && <ThemeToggle />}
           <DropdownMenu>
             <DropdownMenuTrigger className="menu-trigger">
               <b>
