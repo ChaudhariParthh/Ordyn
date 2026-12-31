@@ -1,6 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pause, Play } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { Agency, type AgencyData } from "./agency";
 import { projects, orders } from "./illustrations";
@@ -33,7 +32,8 @@ const example: AgencyData = {
 };
 export function ProductModel({ client = false }: { client?: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (client || CSS.supports("transform", "scale(calc(100cqw / 1600px))")) return;
     const el = frame.current!;
     const scale = () =>
       el.style.setProperty("--scale", String(el.offsetWidth / 1600));
@@ -41,7 +41,7 @@ export function ProductModel({ client = false }: { client?: boolean }) {
     observer.observe(el);
     scale();
     return () => observer.disconnect();
-  }, []);
+  }, [client]);
   return (
     <div className="model" ref={frame} inert aria-hidden="true">
       {client ? (
@@ -70,9 +70,14 @@ export function ProductModel({ client = false }: { client?: boolean }) {
     </div>
   );
 }
-export function Studio({ children }: { children: ReactNode }) {
+export function Studio({
+  children,
+  paused,
+}: {
+  children: ReactNode;
+  paused: boolean;
+}) {
   const root = useRef<HTMLDivElement>(null);
-  const [paused, toggle] = useState(false);
   useEffect(() => {
     const el = root.current!;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -150,17 +155,19 @@ export function Studio({ children }: { children: ReactNode }) {
           const now = performance.now(),
             delta = previous ? now - previous : 0;
           previous = now;
-          t += Math.min(delta, 50) / 1000;
+          t += Math.min(delta, 100) / 1000;
           if (!closing) {
-            x += (px - x) * 0.06;
-            y += (py - y) * 0.06;
+            const smoothing = 1 - Math.exp(-delta / 270);
+            x += (px - x) * smoothing;
+            y += (py - y) * smoothing;
             box.style.setProperty(
               "--float",
               Math.sin(t * 0.78) * 1.1 + y * 0.45 + "%",
             );
             box.style.setProperty("--turn", x * 3 + "deg");
           }
-          studio.draw(t);
+          // Keep the dashboard drift and closing section at their existing pace.
+          studio.draw(closing ? t : t * 1.456 + 0.12 * Math.sin(t * 0.6));
           total += delta;
           if (delta > 0) frames++;
           if (total > 2200) {
@@ -234,13 +241,6 @@ export function Studio({ children }: { children: ReactNode }) {
   return (
     <div ref={root} className="studio" data-paused={paused}>
       {children}
-      <button
-        className="pause-motion"
-        aria-label={paused ? "Play motion" : "Pause motion"}
-        onClick={() => toggle(!paused)}
-      >
-        {paused ? <Play /> : <Pause />}
-      </button>
     </div>
   );
 }
@@ -255,7 +255,6 @@ export function Stage() {
         <ProductModel />
       </Link>
       <canvas className="hero-metal" aria-hidden="true" />
-      <span className="illustrative">Illustrative data</span>
     </div>
   );
 }

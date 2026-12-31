@@ -7,6 +7,10 @@ test("studio motion, controls and WebGL lifecycle", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   const canvas = page.locator(".hero-metal");
+  await expect(
+    page.locator(".stage .illustrative, .studio .pause-motion"),
+  ).toHaveCount(0);
+  await expect(page.locator(".policies .demo-disclosure")).toBeVisible();
   await expect(page.locator(".pitch h1")).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Get started" }).first(),
@@ -22,6 +26,25 @@ test("studio motion, controls and WebGL lifecycle", async ({ page }) => {
   await expect(canvas).toHaveAttribute("data-quality", /full|reduced|static/, {
     timeout: 15000,
   });
+  await expect(page.locator(".audience-marquee")).toHaveAttribute(
+    "data-running",
+    "true",
+  );
+  await expect(
+    page.locator(".audience-words:not([aria-hidden=true]) li"),
+  ).toHaveCount(6);
+  await expect(
+    page.locator(".audience-words[aria-hidden=true] li"),
+  ).toHaveCount(6);
+  const marquee = page.locator(".audience-track");
+  const baseSpeed = await marquee.evaluate((el) => {
+    const animation = el.getAnimations()[0];
+    return (
+      el.firstElementChild!.getBoundingClientRect().width /
+      (Number(animation.effect!.getTiming().duration) / 1000)
+    );
+  });
+  expect(baseSpeed).toBeCloseTo(40, 1);
   const hasRenderer = await canvas.getAttribute("data-engine");
   if (hasRenderer) {
     await expect
@@ -36,9 +59,13 @@ test("studio motion, controls and WebGL lifecycle", async ({ page }) => {
   );
   if (hasRenderer) {
     if (quality === "static") {
-      await expect(page.locator(".hero-demo")).toHaveCSS("animation-name", "none");
+      await expect(page.locator(".hero-demo")).toHaveCSS(
+        "animation-name",
+        "none",
+      );
       await page.getByRole("button", { name: "Pause motion" }).click();
       await page.getByRole("button", { name: "Play motion" }).click();
+      await page.locator(".intro").scrollIntoViewIfNeeded();
       await expect(canvas).toHaveAttribute("data-quality", /full|reduced/);
     }
     const initial = await page.locator(".stage").getAttribute("style");
@@ -54,6 +81,11 @@ test("studio motion, controls and WebGL lifecycle", async ({ page }) => {
   }
   await page.getByRole("button", { name: "Pause motion" }).click();
   await expect(page.getByRole("button", { name: "Play motion" })).toBeVisible();
+  await expect(page.locator(".studio")).toHaveAttribute("data-paused", "true");
+  await expect(page.locator(".audience-marquee")).toHaveAttribute(
+    "data-running",
+    "false",
+  );
   await page.getByRole("button", { name: "Play motion" }).click();
   await page.locator(".showcase").scrollIntoViewIfNeeded();
   await expect
@@ -67,6 +99,8 @@ test("studio motion, controls and WebGL lifecycle", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(canvas).toBeHidden();
   await expect(page.locator(".hero-demo")).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".audience-motion")).toHaveCount(0);
+  await expect(page.locator(".audience-words[aria-hidden=true]")).toBeHidden();
   expect(errors).toEqual([]);
 });
 test("studio captures, fallback, sharing and responsive navigation", async ({
@@ -89,8 +123,14 @@ test("studio captures, fallback, sharing and responsive navigation", async ({
     /ordyn-social.png/,
   );
   await expect(page.locator(".model").first()).toBeVisible();
+  await expect.poll(() => page.locator(".hero-demo .model").evaluate(model => {
+    const preview = model.querySelector<HTMLElement>(".miniature")!;
+    const scale = new DOMMatrix(getComputedStyle(preview).transform).a;
+    return Math.abs(preview.offsetWidth * scale - model.clientWidth);
+  })).toBeLessThan(3);
   await expect(page.locator(".hero-metal")).toBeHidden();
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".audience-words[aria-hidden=true]")).toBeHidden();
   for (const width of [1600, 1024, 768, 390, 320]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize({ width, height: 900 });
@@ -113,12 +153,12 @@ test("studio captures, fallback, sharing and responsive navigation", async ({
           .locator(sel)
           .screenshot({ path: info.outputPath(key + ".png") });
       }
-      await page.getByLabel("Appearance").selectOption("dark");
+      await page.getByRole("button", { name: "Switch to dark mode" }).click();
       await page.screenshot({
         fullPage: true,
         path: info.outputPath("landing-dark.png"),
       });
-      await page.getByLabel("Appearance").selectOption("light");
+      await page.getByRole("button", { name: "Switch to light mode" }).click();
     }
   }
   await page.getByRole("button", { name: "Navigation" }).click();
@@ -128,4 +168,73 @@ test("studio captures, fallback, sharing and responsive navigation", async ({
     "content",
     /noindex/,
   );
+});
+
+test("wordmark loop, contextual speed and accessible pause", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+      value: function (kind: string, ...options: unknown[]) {
+        if (kind.startsWith("webgl")) return null;
+        return Reflect.apply(get, this, [kind, ...options]);
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/");
+  const region = page.locator(".audience-marquee");
+  const track = region.locator(".audience-track");
+  await page.evaluate(() => document.fonts.ready);
+  await expect(region).toHaveAttribute("data-running", "true");
+  await expect.poll(() => track.evaluate((el) => {
+      const first = el.children[0].getBoundingClientRect();
+      const second = el.children[1].getBoundingClientRect();
+      return (
+        Math.abs(first.right - second.left) < 0.25 &&
+        Math.abs(second.width - first.width) < 0.25
+      );
+    })).toBe(true);
+  await page.evaluate(async () => {
+    for (let i = 1; i <= 4; i++) {
+      window.scrollTo(0, i * 35);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  });
+  await expect
+    .poll(() => track.evaluate((el) => el.getAnimations()[0].playbackRate))
+    .toBeGreaterThan(1.01);
+  await expect
+    .poll(() => track.evaluate((el) => el.getAnimations()[0].playbackRate))
+    .toBe(1);
+  await expect(region.getByRole("button")).toHaveCount(0);
+  for (const theme of ["light", "dark"]) {
+    const current = await page.locator("html").getAttribute("class");
+    if (!current?.includes(theme)) {
+      await page.getByRole("button", { name: "Switch to " + theme + " mode" }).click();
+    }
+    await page.locator(".intro").scrollIntoViewIfNeeded();
+    await expect(region).toHaveAttribute("data-running", "true");
+    const animationTime = () => track.evaluate(el => Number(el.getAnimations()[0].currentTime));
+    for (let cycle = 0; cycle < 3; cycle++) {
+      const before = await animationTime();
+      await region.hover();
+      await page.waitForTimeout(120);
+      await expect(region).toHaveAttribute("data-running", "true");
+      expect(await animationTime()).toBeGreaterThan(before);
+      await page.mouse.move(5, 5);
+      await expect(region).toHaveAttribute("data-running", "true");
+    }
+  }
+  await page.getByRole("button", { name: "Pause motion" }).click();
+  await expect(region).toHaveAttribute("data-running", "false");
+  await page.getByRole("button", { name: "Play motion" }).click();
+  await page.locator(".policies").scrollIntoViewIfNeeded();
+  await expect(region).toHaveAttribute("data-running", "false");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(
+    region.locator(".audience-words[aria-hidden=true]"),
+  ).toBeHidden();
+  await expect(region.locator(".audience-motion")).toHaveCount(0);
 });

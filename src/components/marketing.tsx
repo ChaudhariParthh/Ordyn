@@ -21,9 +21,55 @@ import {
   AccordionTrigger,
   AccordionContent,
 } from "./ui/accordion";
-import { ThemeSelect } from "./theme-provider";
+import { AtelierPullCord } from "./atelier-pull-cord";
 import { Logo, Menu } from "./identity";
 import { Studio, Stage, ProductModel } from "./studio";
+import { AudienceMarquee } from "./audience-marquee";
+import { information, PublicInformation, supportEmail, supportPhone, supportTel, type InformationPage } from "./public-information";
+
+const footerGroups = [
+  ["Product", [
+    ["Overview", "/features"],
+    ["Scope Agreements", "/features#scope-agreements"],
+    ["Client Approvals", "/features#client-approvals"],
+    ["Change Orders", "/features#change-orders"],
+    ["Revenue Protection", "/features#revenue-protection"],
+    ["Pricing", "/pricing"],
+  ]],
+  ["Solutions", [
+    ["Creative Agencies", "/solutions/branding"],
+    ["Digital Studios", "/solutions/web"],
+    ["Consultancies", "/solutions/consulting"],
+    ["Development Teams", "/solutions/software"],
+    ["Marketing Agencies", "/solutions/marketing"],
+  ]],
+  ["Company", [["About Ordyn", "/about"], ["Contact", "/contact"], ["FAQ", "/#faq"]]],
+  ["Trust & Legal", [["Security", "/security"], ["Privacy Policy", "/privacy"], ["Terms of Service", "/terms"]]],
+] as const;
+
+function FooterDirectory() {
+  return (
+    <div className="footer-directory">
+      <div className="footer-message">
+        <strong>Every commitment counts.</strong>
+        <p>Clarity in scope. Confidence in approvals. Control over revenue.</p>
+      </div>
+      {footerGroups.map(([heading, links]) => (
+        <nav key={heading} aria-label={heading}>
+          <h2>{heading}</h2>
+          {links.map(([label, href]) => (
+            <Link href={href} key={href}>{label}</Link>
+          ))}
+        </nav>
+      ))}
+      <nav aria-label="Contact and support">
+        <h2>Contact &amp; Support</h2>
+        <a href={supportTel}>{supportPhone}</a>
+        <a href={"mailto:" + supportEmail}>{supportEmail}</a>
+      </nav>
+    </div>
+  );
+}
 
 const solutions = {
   "Web development": "web",
@@ -132,9 +178,9 @@ function Actions() {
     </div>
   );
 }
-function Landing() {
+function Landing({ paused }: { paused: boolean }) {
   return (
-    <Studio>
+    <Studio paused={paused}>
       <section className="intro">
         <div className="pitch">
           <h1>
@@ -152,6 +198,7 @@ function Landing() {
           <Actions />
         </div>
         <Stage />
+        <AudienceMarquee paused={paused} />
       </section>
       <section className="darkroom" id="workflow">
         <div className="flow-intro">
@@ -358,8 +405,10 @@ export function Marketing({
   page?: string;
   segment?: string;
 }) {
+  const [paused, setPaused] = useState(false);
   const home = !page,
     product = page === "features";
+  const info = Object.hasOwn(information, page) ? page as InformationPage : undefined;
   return (
     <div className="marketing">
       <a className="skip-link" href="#main">
@@ -400,7 +449,7 @@ export function Marketing({
           <Link className="action copper" href="/signup">
             Get started
           </Link>
-          {home && <ThemeSelect compact />}
+          {home && <AtelierPullCord />}
           <div className="mobile-nav">
             <Menu
               label="Navigation"
@@ -418,7 +467,7 @@ export function Marketing({
         </header>
         <main id="main">
           {home ? (
-            <Landing />
+            <Landing paused={paused} />
           ) : (
             <section className="detail">
               <small>Ordyn · {page}</small>
@@ -426,7 +475,7 @@ export function Marketing({
                 {Object.entries(solutions).find(
                   ([, slug]) => slug === segment,
                 )?.[0] ??
-                  (
+                  (info ? information[info].title : (
                     {
                       features: "From scope to sign-off.",
                       solutions: "How agencies use Ordyn",
@@ -434,18 +483,9 @@ export function Marketing({
                       terms: "Terms of service",
                       privacy: "Privacy policy",
                     } as Record<string, string>
-                  )[page]}
+                  )[page])}
               </h1>
-              {["terms", "privacy"].includes(page) && (
-                <p>
-                  Local testing only · Version local-v1. Use synthetic project
-                  data.{" "}
-                  {page === "terms"
-                    ? "No subscription charges or commercial services apply."
-                    : "Account details, sign-in records and test messages are stored locally. Google sign-in exchanges identity details with Google."}{" "}
-                  Commercial policies are pending legal review.
-                </p>
-              )}
+              {info && <PublicInformation page={info} />}
               {page === "pricing" && (
                 <p>
                   Provisional monthly prices. Optional AI is disabled by
@@ -498,8 +538,8 @@ export function Marketing({
                 ))}
               </section>
               <section className="capabilities rule">
-                {steps.map(([, , name, text, Icon]) => (
-                  <div key={name}>
+                {steps.map(([, , name, text, Icon], index) => (
+                  <div key={name} id={["scope-agreements", "client-approvals", "change-orders", "revenue-protection"][index]}>
                     <Icon />
                     <h3>{name}</h3>
                     {text}
@@ -585,10 +625,19 @@ export function Marketing({
           <Link className="action copper" href="/signup">
             Get started
           </Link>
+          <FooterDirectory />
         </footer>
         <div className="policies">
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
+          {home && (
+            <>
+              <span className="demo-disclosure">
+                Product previews contain illustrative data.
+              </span>
+            </>
+          )}
+          <span className="footer-copyright">© {new Date().getFullYear()} Ordyn. All rights reserved.</span>
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/terms">Terms of Service</Link>
         </div>
       </div>
     </div>

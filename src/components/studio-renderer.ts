@@ -50,6 +50,8 @@ function ribbon() {
       ),
   );
   const points: number[] = [],
+    centers: number[] = [],
+    axes: number[] = [],
     uv: number[] = [],
     faces: number[] = [];
   const length = 420,
@@ -58,11 +60,9 @@ function ribbon() {
     const t = i / length,
       a = rails[0].getPoint(t),
       b = rails[1].getPoint(t);
-    const normal = rails[0]
-      .getTangent(t)
-      .add(rails[1].getTangent(t))
-      .cross(b.clone().sub(a))
-      .normalize();
+    const axis = rails[0].getTangent(t).add(rails[1].getTangent(t)).normalize();
+    const center = a.clone().lerp(b, 0.5);
+    const normal = axis.clone().cross(b.clone().sub(a)).normalize();
     for (let j = 0; j <= width; j++) {
       const v = 0.5 - 0.5 * Math.cos((Math.PI * j) / width),
         u = 2 * v - 1;
@@ -71,6 +71,8 @@ function ribbon() {
         .lerp(b, v)
         .addScaledVector(normal, (1 - u * u) * 5 - 1.15 * Math.pow(u, 32));
       points.push(...p.toArray());
+      centers.push(...center.toArray());
+      axes.push(...axis.toArray());
       uv.push(t, v);
       const n = i * (width + 1) + j;
       if (i * j)
@@ -79,6 +81,8 @@ function ribbon() {
   }
   const geo = new BufferGeometry();
   geo.setAttribute("position", new Float32BufferAttribute(points, 3));
+  geo.setAttribute("ribbonCenter", new Float32BufferAttribute(centers, 3));
+  geo.setAttribute("ribbonAxis", new Float32BufferAttribute(axes, 3));
   geo.setAttribute("uv", new Float32BufferAttribute(uv, 2));
   geo.setIndex(faces);
   geo.computeVertexNormals();
@@ -172,10 +176,25 @@ export function mountStudio(canvas: HTMLCanvasElement, closing: boolean) {
         side: DoubleSide,
         uniforms,
         vertexShader: `varying vec2 st; varying vec3 N,P;uniform float time;
+ attribute vec3 ribbonCenter,ribbonAxis;
+ vec3 twist(vec3 v,vec3 axis,float angle){
+   return v*cos(angle)+cross(axis,v)*sin(angle)+axis*dot(axis,v)*(1.-cos(angle));
+ }
  void main(){
- st=uv;N=normalMatrix*normal;
- P=position;P.y+=4.*sin(time*.6+st.x*10.)*sin(st.x*3.14159);
- P.x+=2.*sin(time*.44+st.x*19.);
+ st=uv;
+ float envelope=sin(st.x*3.14159);
+ float wave=sin(time*.65-st.x*12.)+.32*sin(time*.37+st.x*21.);
+ // A shallow travelling bow tapers to zero at both edges of the ribbon.
+ float widthCoord=2.*st.y-1.;
+ float swell=envelope*sin(9.*st.x-.48*time+.23*sin(.29*time));
+ float angle=envelope*.052*wave+.008*swell;
+ vec3 axis=normalize(ribbonAxis);
+ P=ribbonCenter+twist(position-ribbonCenter,axis,angle);
+ P+=twist(normal,axis,angle)*(.85*swell*(1.-widthCoord*widthCoord));
+ N=normalMatrix*twist(normal,axis,angle+.012*swell*widthCoord);
+ P.y+=envelope*(3.7*wave+.9*sin(time*.43+st.x*9.));
+ P.x+=2.*envelope*sin(time*.49+st.x*19.);
+ P.z+=2.1*envelope*sin(time*.57-st.x*13.);
  gl_Position=projectionMatrix*modelViewMatrix*vec4(P,1.);
  }`,
         fragmentShader: metal,
