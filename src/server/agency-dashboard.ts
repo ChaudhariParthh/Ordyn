@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { withLocalTransaction } from "./db/local";
 import { roleUrl, type Identity } from "./auth";
+import { readAgencyEntitlements } from "./db/entitlements";
 import type { AgencyData } from "@/components/agency";
 
 function money(amount: bigint, code: string, precision: number) {
@@ -44,16 +45,13 @@ export async function agencyData(
         currency: string;
         precision: number;
         role: string;
-        plan: string | null;
-        capacity: number;
-        status: string;
       }>(sql`
- select o.name, o.default_currency as currency,c.exponent as precision,ordyn_private.agency_role(o.id) as role,
- p.plan_code as plan,p.active_project_limit as capacity,s.status
+ select o.name, o.default_currency as currency,c.exponent as precision,ordyn_private.agency_role(o.id) as role
  from organizations o join currencies c on c.code=o.default_currency
- left join subscriptions s on s.org_id=o.id and s.status<>'terminated'
- left join subscription_terms t on t.org_id=s.org_id and t.id=s.current_term_id and t.period_end>now()
- left join plan_versions p on p.id=t.plan_version_id where o.id=${orgId}`);
+ where o.id=${orgId}`);
+      const entitlement = await readAgencyEntitlements(
+        tx, orgId, org.currency === "INR" ? "india" : "international",
+      );
       const finance = ["owner", "admin", "manager", "finance"].includes(
         org.role,
       );
@@ -151,12 +149,12 @@ export async function agencyData(
         organization: org.name,
         role: org.role,
         current: String(Date.now()),
-        plan: org.plan
+        plan: entitlement.state === "active" || entitlement.state === "trialing"
           ? {
               name:
-                label(org.plan) +
-                (org.status === "trialing" ? " trial" : " plan"),
-              limit: org.capacity,
+                label(entitlement.planCode) +
+                (entitlement.state === "trialing" ? " trial" : " plan"),
+              limit: entitlement.limits.activeProjects,
             }
           : undefined,
         active: projects.rows.filter((p) => p.status !== "completed").length,

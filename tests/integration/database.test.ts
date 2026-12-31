@@ -11,6 +11,7 @@ import * as schema from "../../src/server/db/schema";
 import { bindScope } from "../../src/server/db/scope";
 import { authTableMap } from "../../src/server/db/auth-schema";
 import { createTenantFixture } from "../fixtures/database";
+import { readAgencyEntitlements, readPublishedCatalog } from "../../src/server/db/entitlements";
 
 loadEnvFile(".env.database.local");
 const connection = (role: string) => {
@@ -111,6 +112,14 @@ describe("runtime role isolation", () => {
         AND p.effective_from<=statement_timestamp() AND (p.effective_until IS NULL OR p.effective_until>statement_timestamp())
       ORDER BY v.plan_code,p.region`);
     expect(expected.rows).toHaveLength(6);
+    for (const region of ["india", "international"] as const) {
+      const catalog = await readPublishedCatalog(business, region);
+      expect(catalog.map(plan => [plan.planCode, plan.monthlyPrice, plan.currency, plan.limits.agencySeats])).toEqual(
+        region === "india"
+          ? [["starter","99900","INR",3],["growth","249900","INR",10],["scale","499900","INR",25]]
+          : [["starter","1900","USD",3],["growth","4900","USD",10],["scale","9900","USD",25]]
+      );
+    }
     for (const pool of [businessPool,clientPool]) {
       expect((await pool.query("SELECT * FROM published_prices ORDER BY plan_code,region")).rows).toEqual(expected.rows);
     }
@@ -134,12 +143,21 @@ describe("runtime role isolation", () => {
     });
     const query=sql`SELECT * FROM ordyn_private.agency_entitlement_summary(${a.orgId}::uuid)`;
     expect((await business.execute(query)).rows).toEqual([]);
+    await expect(readAgencyEntitlements(business,a.orgId,"india")).rejects.toThrow("Scope unavailable");
     await business.transaction(async tx => {
       await bindScope(tx,identity(a,"manager"));
       const result=await tx.execute(query);
       expect(result.rows).toHaveLength(1);
       expect(result.rows[0]).toMatchObject({plan_code:"growth",status:"trialing",mode:"trial",active_seat_limit:10,active_project_limit:50,storage_bytes_limit:"50000000000",monthly_ai_limit:250,usage:[{metric:"agency_seats",committed:"3",reserved:"1"}]});
       expect(result.rows[0]).not.toHaveProperty("provider_customer_ref");
+      const entitlement = await readAgencyEntitlements(tx,a.orgId,"india");
+      expect(entitlement).toMatchObject({
+        state:"trialing", planCode:"growth", clientCollaboratorsIncluded:true,
+        catalogPrice:{monthlyPrice:"249900",currency:"INR"},
+        limits:{agencySeats:10,activeProjects:50,storageBytes:"50000000000",monthlyAi:250},
+        usage:[{metric:"agency_seats",committed:"3",reserved:"1",remaining:"6"}],
+        features:{newWorkEligible:true,aiEnabled:false},
+      });
       expect((await tx.execute(sql`SELECT * FROM subscriptions WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
       expect((await tx.execute(sql`SELECT * FROM subscription_terms WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
       expect((await tx.execute(sql`SELECT * FROM usage_counters WHERE org_id=${a.orgId}::uuid`)).rows).toEqual([]);
@@ -152,6 +170,12 @@ describe("runtime role isolation", () => {
     await business.transaction(async tx => {
       await bindScope(tx,identity(b,"owner"));
       expect((await tx.execute(query)).rows).toEqual([]);
+      await expect(readAgencyEntitlements(tx,a.orgId,"india")).rejects.toThrow("Scope unavailable");
+      expect(await readAgencyEntitlements(tx,b.orgId,"international")).toEqual({state:"unavailable"});
+    });
+    await clientDb.transaction(async tx => {
+      await bindScope(tx,identity(a,"reviewer","client",a.projectId));
+      await expect(readAgencyEntitlements(tx,a.orgId,"india")).rejects.toMatchObject({cause:{code:"42501"}});
     });
     await expect(clientPool.query("SELECT * FROM ordyn_private.agency_entitlement_summary($1)",[a.orgId])).rejects.toMatchObject({code:"42501"});
   });
