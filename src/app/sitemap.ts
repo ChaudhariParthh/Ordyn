@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
-import { readConfig } from "@/server/config";
-import { publicPages } from "./metadata";
+import { publicOrigin, publicPages } from "./metadata";
 export default function sitemap(): MetadataRoute.Sitemap {
+  const origin = publicOrigin();
+  if (!origin) return [];
   return Object.keys(publicPages).map((path) => ({
-    url: new URL(path, readConfig().APP_URL).href,
+    url: new URL(path, origin).href,
   }));
 }

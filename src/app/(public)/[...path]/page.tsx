@@ -17,7 +17,7 @@ export default async function Page({
   const [page, segment] = path;
   if (
     (path.length === 1 &&
-      ["features", "solutions", "terms", "privacy", "pricing"].includes(
+      ["features", "solutions", "terms", "privacy", "pricing", "about", "contact", "security"].includes(
         page,
       )) ||
     (path.length === 2 &&

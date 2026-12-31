@@ -1,6 +1,8 @@
 import type { MetadataRoute } from "next";
-import { readConfig } from "@/server/config";
+import { publicOrigin } from "./metadata";
 export default function robots(): MetadataRoute.Robots {
+  const origin = publicOrigin();
+  if (!origin) return { rules: { userAgent: "*", disallow: "/" } };
   return {
     rules: {
       userAgent: "*",
@@ -15,6 +17,6 @@ export default function robots(): MetadataRoute.Robots {
         "/select-workspace",
       ],
     },
-    sitemap: new URL("/sitemap.xml", readConfig().APP_URL).href,
+    sitemap: new URL("/sitemap.xml", origin).href,
   };
 }
