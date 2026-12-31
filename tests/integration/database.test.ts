@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { loadEnvFile } from "node:process";
 import { Client, Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { sql, getTableColumns } from "drizzle-orm";
 import { getAuthTables } from "better-auth/db";
 import { twoFactor } from "better-auth/plugins";
@@ -64,9 +65,26 @@ describe("applied schema and authentication contract", () => {
     }
     expect(Object.keys(authTableMap.twoFactor)).toEqual(expect.arrayContaining(["verified","failedVerificationCount","lockedUntil"]));
   });
+  it("rejects a duplicate Google provider identity across users", async () => {
+    const subject = randomUUID();
+    await inMigration(async db => {
+      await db.query(
+        "INSERT INTO auth_accounts(id,user_id,provider_id,account_id) VALUES($1,$2,'google',$3)",
+        [randomUUID(), a.identities.owner.actorId, subject],
+      );
+    });
+    await expectRejected(db => db.query(
+      "INSERT INTO auth_accounts(id,user_id,provider_id,account_id) VALUES($1,$2,'google',$3)",
+      [randomUUID(), b.identities.owner.actorId, subject],
+    ), "23505");
+  });
   it("has reviewed migrations, all tenant tables forced RLS and exact catalog values", async () => {
-    const migrations = await migrator.query("SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations");
-    expect(migrations.rows[0].count).toBe(11);
+    const expectedMigrations = readMigrationFiles({ migrationsFolder: "drizzle" });
+    const migrations = await migrator.query("SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at");
+    expect(migrations.rows).toEqual(expectedMigrations.map(migration => ({
+      hash: migration.hash,
+      created_at: String(migration.folderMillis),
+    })));
     const catalog = await migrator.query("SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r'");
     expect(catalog.rows[0].count).toBe(62);
     const unprotected = await migrator.query(`

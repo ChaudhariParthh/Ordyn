@@ -40,7 +40,7 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
   page,
   baseURL,
 }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const email = randomUUID() + "@example.test",
     password = randomBytes(24).toString("hex");
   const connectionString = parseEnv(
@@ -65,7 +65,13 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     }
     await page.goto("/agency/dashboard");
     await expect(page).toHaveURL(/login$/);
-    if (await page.getByText("Continue with Google").count()) {
+    const googleConfigured = Boolean(await page.getByText("Continue with Google").count());
+    const localEnv = parseEnv(readFileSync(".env", "utf8"));
+    if (localEnv.GOOGLE_CLIENT_ID && localEnv.GOOGLE_CLIENT_SECRET) {
+      expect(googleConfigured).toBe(true);
+    }
+    await post("link", {}, 401);
+    if (googleConfigured) {
       const { next } = await post("google", {});
       expect(new URL(next).origin).toBe("https://accounts.google.com");
       expect(new URL(next).searchParams.get("redirect_uri")).toBe(
@@ -150,6 +156,7 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await post("login", { email, password });
     await page.goto("/agency/onboarding");
     await expect(page).toHaveURL(/mfa$/);
+    const securityWindowStart = Date.now();
     const setup = await post("enroll", { password });
     await new Promise((r) => setTimeout(r, 10100));
     await post("totp", {
@@ -168,6 +175,28 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     ]);
     expect(a.next).toBe(b.next);
     await post("onboard", { ...input, name: "Changed" }, 409);
+    if (googleConfigured) {
+      // Exercise the actual authenticated OAuth initiation and cancellation
+      // without exchanging a provider code or storing provider credentials.
+      const { next } = await post("link");
+      const authorization = new URL(next);
+      expect(authorization.origin).toBe("https://accounts.google.com");
+      expect(authorization.searchParams.get("redirect_uri")).toBe(
+        baseURL + "/api/auth/callback/google",
+      );
+      expect(Boolean(authorization.searchParams.get("state"))).toBe(true);
+      expect(Boolean(authorization.searchParams.get("code_challenge"))).toBe(true);
+      const callback = new URL("/api/auth/callback/google", baseURL);
+      callback.searchParams.set("error", "access_denied");
+      callback.searchParams.set("state", authorization.searchParams.get("state")!);
+      const cancelled = await page.request.get(callback.href, { maxRedirects: 0 });
+      expect(cancelled.status()).toBe(307);
+      expect(new URL(cancelled.headers().location).pathname).toBe("/login");
+      expect((await sql.query(
+        "select count(*)::int as count from auth_accounts a join auth_users u on u.id=a.user_id where u.email=$1 and a.provider_id='google'",
+        [email],
+      )).rows[0].count).toBe(0);
+    }
     await page.goto(a.next);
     await expect(page.getByText("No projects available yet.")).toBeVisible();
     await expect(page.getByText("Growth trial")).toBeVisible();
@@ -268,6 +297,7 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       [email],
     );
     await post("onboard", input, 403);
+    await post("link", {}, 403);
     await post("logout");
     await page.goto(a.next);
     await expect(page).toHaveURL(/login$/);
@@ -351,6 +381,9 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
         await expect(page).toHaveURL(/select-workspace$/);
       }
     }
+    // The expanded link checks consume the same per-minute sensitive-action
+    // allowance as onboarding and session revocation. Allow that window to expire.
+    await page.waitForTimeout(Math.max(0, 61_000 - (Date.now() - securityWindowStart)));
     await post("all");
     expect(
       (
