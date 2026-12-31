@@ -46,6 +46,12 @@ test("marketing, search, filters and client boundaries", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: /Completed 1/ }).click();
   await expect(page.getByText("Crestwood Product Site")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Completed 1/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.locator(".segments[data-sliding=true]").first(),
+  ).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByRole("searchbox").fill("new project");
   await page.getByRole("dialog").getByText("New Project").click();
@@ -129,4 +135,88 @@ test("preview navigation has valid destinations", () => {
         expect(Object.hasOwn(pages, id), id).toBeTruthy();
     }
   }
+});
+
+test("persistent selection traces follow routes and respect motion preferences", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/preview/agency/dashboard");
+  const sidebar = page.locator(".agency-sidebar nav");
+  const trace = sidebar.locator(".sliding-indicator");
+  await expect(trace).toBeVisible();
+  await trace.evaluate((el) => el.setAttribute("data-test-persistent", "yes"));
+  await sidebar.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(page).toHaveURL(/projects$/);
+  await expect(trace).toHaveAttribute("data-test-persistent", "yes");
+  await expect(
+    sidebar.getByRole("link", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  const sample = await trace.evaluate(async (el) => {
+    const duration = el.getAnimations()[0]?.effect?.getTiming().duration;
+    const start = performance.now();
+    let frames = 0;
+    while (performance.now() - start < 400) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      frames++;
+    }
+    return {
+      duration,
+      fps: Math.round((1000 * frames) / (performance.now() - start)),
+    };
+  });
+  console.log("Sidebar animation sample", sample);
+  await page.screenshot({ path: info.outputPath("agency-trace-light.png") });
+  await sidebar.getByRole("link", { name: "Revenue", exact: true }).hover();
+  await expect(
+    sidebar.getByRole("link", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await page.goBack();
+  await expect(
+    sidebar.getByRole("link", { name: "Dashboard", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await sidebar.getByRole("link", { name: "Revenue", exact: true }).click();
+  await sidebar
+    .getByRole("link", { name: "Change Orders", exact: true })
+    .click();
+  await sidebar.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(
+    sidebar.getByRole("link", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(trace).toHaveCount(1);
+  await expect(trace).toHaveAttribute("data-test-persistent", "yes");
+  await page.goto("/preview/agency/project0");
+  await expect(
+    sidebar.getByRole("link", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
+  await page.goto("/preview/client/project0");
+  const tabs = page.locator(".client-nav");
+  await tabs.getByRole("link", { name: "Scope", exact: true }).click();
+  await expect(
+    tabs.getByRole("link", { name: "Scope", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(tabs.getByRole("link", { name: "Scope", exact: true })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect.poll(() => tabs.locator(".sliding-indicator").evaluate(el =>
+    el.getAnimations().some(animation => animation.playState === "running")
+  )).toBe(false);
+  await page.screenshot({ path: info.outputPath("client-tabs.png") });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tabs.getByRole("link", { name: "Changes", exact: true }).click();
+  await expect(
+    tabs.getByRole("link", { name: "Changes", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(
+    await tabs
+      .locator(".sliding-indicator")
+      .evaluate((el) => el.getAnimations().length),
+  ).toBe(0);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Product", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Features" })).toBeVisible();
+  await expect(
+    page
+      .locator(".paper header nav button.menu-trigger")
+      .filter({ hasText: "Product" }),
+  ).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: info.outputPath("product-menu.png") });
 });
