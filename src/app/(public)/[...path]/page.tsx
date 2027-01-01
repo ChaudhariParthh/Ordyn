@@ -1,5 +1,6 @@
 import { pageMeta } from "@/app/metadata";
 import { IdentityPage } from "@/server/identity-page";
+import { publicCatalog } from "@/server/public-catalog";
 import { Marketing } from "@/components/marketing";
 export default async function Page({
   params,
@@ -31,7 +32,7 @@ export default async function Page({
         "video",
       ].includes(segment))
   )
-    return <Marketing page={page} segment={segment} />;
+    return <Marketing page={page} segment={segment} catalog={page === "pricing" ? await publicCatalog() : null} />;
   const { org, error, plan, region } = await searchParams;
   return (
     <IdentityPage

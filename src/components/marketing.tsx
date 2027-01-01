@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import type { PlanDTO } from "../server/db/entitlements";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -135,19 +136,29 @@ const steps = [
     ChartNoAxesColumn,
   ],
 ] as const;
-const plans = [
-  ["Starter", "For small agencies.", 19, "999", 10, 3, 50],
-  ["Growth", "For growing teams.", 49, "2,499", 50, 10, 250],
-  [
-    "Scale",
-    "For established agencies at scale.",
-    99,
-    "4,999",
-    200,
-    25,
-    "1,000",
-  ],
-] as const;
+type Catalog = { international: PlanDTO[]; india: PlanDTO[] } | null;
+const planDescriptions = {
+  starter: "For small agencies.",
+  growth: "For growing teams.",
+  scale: "For established agencies at scale.",
+};
+function planName(code: PlanDTO["planCode"]) {
+  return code[0].toUpperCase() + code.slice(1);
+}
+function storageLabel(bytes: string) {
+  const count = BigInt(bytes);
+  const remainder = (count % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+  return (count / 1_000_000_000n).toString() + (remainder ? "." + remainder : "") + " GB file storage";
+}
+function priceLabel(plan: PlanDTO) {
+  const amount = BigInt(plan.monthlyPrice);
+  const scale = 10n ** BigInt(plan.exponent);
+  const remainder = amount % scale;
+  return new Intl.NumberFormat(plan.currency === "INR" ? "en-IN" : "en-US", {
+    style: "currency", currency: plan.currency, maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+  }).format(amount / scale) + (remainder ? "." + remainder.toString().padStart(plan.exponent, "0") : "");
+}
 const faq = [
   [
     "What does Ordyn do?",
@@ -159,11 +170,11 @@ const faq = [
   ],
   [
     "How does the free trial work?",
-    "Try Growth limits for 14 days. No card is required. Select a subscription to continue after your trial.",
+    "Try Growth limits for 14 days. No card is required. Paid billing will require a separate owner decision; checkout is unavailable during local testing.",
   ],
   [
     "Can I change plans later?",
-    "Yes. Owners can choose a plan that fits their usage. A downgrade requires usage to fit the new limits. Paid billing is unavailable during local testing.",
+    "Plan changes are planned for owners through verified billing. A downgrade takes effect at renewal, with new capacity blocked when usage exceeds the new limits. Paid billing is unavailable during local testing.",
   ],
 ];
 function Actions() {
@@ -178,7 +189,7 @@ function Actions() {
     </div>
   );
 }
-function Landing({ paused }: { paused: boolean }) {
+function Landing({ paused, catalog }: { paused: boolean; catalog: Catalog }) {
   return (
     <Studio paused={paused}>
       <section className="intro">
@@ -304,7 +315,7 @@ function Landing({ paused }: { paused: boolean }) {
           ))}
         </div>
       </section>
-      <Pricing full={false} />
+      <Pricing full={false} catalog={catalog} />
       <section className="faq rule" id="faq">
         <div>
           <h2>Frequently asked questions.</h2>
@@ -330,16 +341,20 @@ function Landing({ paused }: { paused: boolean }) {
     </Studio>
   );
 }
-function Pricing({ full }: { full: boolean }) {
+function Pricing({ full, catalog }: { full: boolean; catalog: Catalog }) {
   const [india, set] = useState(false);
+  const plans = catalog?.[india ? "india" : "international"] ?? [];
+  const otherPlans = catalog?.[india ? "international" : "india"] ?? [];
   return (
     <section className="price-band rule" id="pricing">
       <div>
         <h2>Simple, flexible pricing for growing agencies.</h2>
         <p>
-          14-day free trial.
+          14-day Growth trial.
           <br />
           No credit card required.
+          <br />
+          Provisional monthly prices. Paid checkout unavailable.
         </p>
         <select
           aria-label="Billing region"
@@ -355,55 +370,50 @@ function Pricing({ full }: { full: boolean }) {
           </Link>
         )}
       </div>
-      {plans.map(([name, copy, usd, inr, count, seats, ai]) => (
-        <article key={name}>
-          <h3>{name}</h3>
-          <span className="plan-summary">{copy}</span>
-          <p>
-            <b>{india ? "₹" + inr : "$" + usd}</b> / month
-          </p>
-          {india
-            ? "$" + usd + " / month (International)"
-            : "₹" + inr + " / month (India)"}
-          {full && (
-            <ul>
-              {[
-                count + " active projects",
-                seats + " agency members",
-                count + " GB file storage",
-                "Client seats included",
-                ...(full
-                  ? [
-                      "Scope, revisions & approvals",
-                      "Reports & authorized exports",
-                      ai + " AI analyses/month if enabled",
-                    ]
-                  : []),
-              ].map((x) => (
-                <li key={x}>
-                  <Check />
-                  {x}
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link
-            className={"action " + (name === "Growth" ? "copper" : "")}
-            href={"/signup?plan=" + name + "&region=" + (india ? "IN" : "US")}
-          >
-            Start free trial
-          </Link>
-        </article>
-      ))}
+      {plans.length === 0 && <article>
+        <p role="status">Current pricing is unavailable. Please try again later.</p>
+        <Link className="action" href="/signup">Explore the free trial</Link>
+      </article>}
+      {plans.map(plan => {
+        const other = otherPlans.find(item => item.planVersionId === plan.planVersionId);
+        const name = planName(plan.planCode);
+        return (
+          <article key={plan.planVersionId}>
+            <h3>{name}</h3>
+            <span className="plan-summary">{planDescriptions[plan.planCode]}</span>
+            <p><b>{priceLabel(plan)}</b> / month</p>
+            {other && <span>{priceLabel(other)} / month ({india ? "International" : "India"})</span>}
+            {full && (
+              <ul>
+                {[
+                  plan.limits.activeProjects + " active projects",
+                  plan.limits.agencySeats + " agency members",
+                  storageLabel(plan.limits.storageBytes),
+                  "Client collaborators included",
+                  "Planned scope, revisions & approvals",
+                  "Planned reports & authorized exports",
+                  plan.limits.monthlyAi.toLocaleString("en-US") + " AI analyses/month if enabled",
+                ].map(x => <li key={x}><Check />{x}</li>)}
+              </ul>
+            )}
+            <Link className={"action " + (plan.planCode === "growth" ? "copper" : "")}
+              href={"/signup?plan=" + name + "&region=" + (india ? "IN" : "US")}>
+              Start free trial
+            </Link>
+          </article>
+        );
+      })}
     </section>
   );
 }
 export function Marketing({
   page = "",
   segment,
+  catalog = null,
 }: {
   page?: string;
   segment?: string;
+  catalog?: Catalog;
 }) {
   const [paused] = useState(false);
   const home = !page,
@@ -467,7 +477,7 @@ export function Marketing({
         </header>
         <main id="main">
           {home ? (
-            <Landing paused={paused} />
+            <Landing paused={paused} catalog={catalog} />
           ) : (
             <section className="detail">
               <small>Ordyn · {page}</small>
@@ -486,6 +496,7 @@ export function Marketing({
                   )[page])}
               </h1>
               {info && <PublicInformation page={info} />}
+              {(product || page === "solutions") && <p>Planned MVP workflows. Product demonstrations use illustrative data; account access and the card-free trial are available for local testing.</p>}
               {page === "pricing" && (
                 <p>
                   Provisional monthly prices. Optional AI is disabled by
@@ -612,7 +623,7 @@ export function Marketing({
               </section>
             </>
           )}
-          {page === "pricing" && <Pricing full />}
+          {page === "pricing" && <Pricing full catalog={catalog} />}
         </main>
         <footer className="rule">
           <Logo />
@@ -631,7 +642,7 @@ export function Marketing({
           {home && (
             <>
               <span className="demo-disclosure">
-                Product previews contain illustrative data.
+                Product previews contain illustrative data. Core project workflows are planned for the MVP.
               </span>
             </>
           )}

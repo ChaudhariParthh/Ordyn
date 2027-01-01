@@ -359,7 +359,7 @@ export function AuthForm({
           <Link href="/resend">Request a new verification link</Link>
         )}
         {context && <p>{context}</p>}
-        {plan && <p>Selected after trial · {plan}</p>}
+        {plan && <p>Plan of interest · {plan}. Your trial uses Growth limits for 14 days without a payment card. No paid plan is selected.</p>}
         {invite && (
           <p>Use your invited email to access the assigned workspace.</p>
         )}

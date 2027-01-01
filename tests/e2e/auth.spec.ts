@@ -87,7 +87,11 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
         })
       ).status(),
     ).toBe(403);
-    await page.goto("/signup");
+    await page.goto("/pricing");
+    await page.getByLabel("Billing region").selectOption("IN");
+    await page.locator("#pricing article").first().getByRole("link", { name: "Start free trial" }).click();
+    await expect(page).toHaveURL(/signup\?plan=Starter&region=IN$/);
+    await expect(page.getByText(/Plan of interest.*Starter/)).toBeVisible();
     await page.setViewportSize({ width: 320, height: 800 });
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
