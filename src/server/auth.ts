@@ -67,9 +67,11 @@ async function mail(to: string, token: string, reset = false) {
     (reset ? "/reset-password" : "/verify-email") +
     "#token=" +
     encodeURIComponent(token);
+  const port = Number(process.env.LOCAL_SMTP_PORT ?? "51025");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid local mail port");
   await createTransport({
     host: "127.0.0.1",
-    port: 51025,
+    port,
     ignoreTLS: true,
     connectionTimeout: 5000,
   }).sendMail({

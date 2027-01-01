@@ -138,6 +138,7 @@ it("rolls back competing project creation and restores capacity when a project c
   const result = winner(await Promise.allSettled([compete(), compete()]));
   await transaction(async db => {
     expect(await usage(db, f, "active_projects")).toEqual({ committed: "50", reserved: "0" });
+    expect(await reserve(db, f, "project", result.target, "1", result.key, null)).toMatchObject({ id: result.reservation.id, state: "committed" });
     expect((await db.query("SELECT count(*)::int AS count FROM projects WHERE org_id=$1", [f.orgId])).rows[0].count).toBe(50);
     await db.query("UPDATE projects SET status='completed' WHERE org_id=$1 AND id=$2", [f.orgId, result.target]);
     expect(await usage(db, f, "active_projects")).toEqual({ committed: "49", reserved: "0" });
@@ -159,12 +160,14 @@ it("reserves exact retained bytes concurrently and releases only verified delete
     await db.query("INSERT INTO attachments(org_id,id,purpose,provider,bucket,object_key,original_filename,declared_bytes,state,visibility,reserved_until,created_by) VALUES($1,$2,'organization_logo','local','quota-test',$2::uuid::text,'fixture.dat',10000,'reserved','internal',$3,$4)", [
       f.orgId, target, expires, f.identities.owner.actorId,
     ]);
-    return { target, reservation: await reserve(db, f, "upload", target, "10000", randomUUID(), expires) };
+    const key = randomUUID();
+    return { target, key, expires, reservation: await reserve(db, f, "upload", target, "10000", key, expires) };
   });
-  const { target, reservation } = winner(await Promise.allSettled([compete(), compete()]));
+  const { target, key, expires, reservation } = winner(await Promise.allSettled([compete(), compete()]));
   await expect(transaction(db => finalize(db, f, reservation.id, "released"))).rejects.toThrow("INVALID_QUOTA_RESERVATION");
   await transaction(async db => {
     expect(await usage(db, f, "storage_bytes")).toEqual({ committed: "49999990000", reserved: "10000" });
+    expect(await reserve(db, f, "upload", target, "10000", key, expires)).toMatchObject({ id: reservation.id, state: "reserved" });
     await db.query("UPDATE attachments SET state='failed',storage_deleted_at=now() WHERE org_id=$1 AND id=$2", [f.orgId, target]);
     expect(await finalize(db, f, reservation.id, "released")).toBe("released");
     expect(await finalize(db, f, reservation.id, "released")).toBe("released");
@@ -190,7 +193,8 @@ it("races the final AI allowance, releases a failure and commits a successful fi
     await db.query("INSERT INTO ai_assessments(org_id,project_id,id,request_id,scope_version_id,allowance_epoch,provider,model_version,state,input_digest,created_by) VALUES($1,$2,$3,$4,$5,0,'fixture','test','pending',$6,$7)", [
       f.orgId,f.projectId,target,request,scope,Buffer.alloc(32),f.identities.owner.actorId,
     ]);
-    return { target, reservation: await reserve(db, f, "ai", target, "1", randomUUID(), expires, f.projectId) };
+    const key = randomUUID();
+    return { target, key, expires, reservation: await reserve(db, f, "ai", target, "1", key, expires, f.projectId) };
   });
   const failed = winner(await Promise.allSettled([compete(), compete()]));
   await transaction(async db => {
@@ -201,6 +205,7 @@ it("races the final AI allowance, releases a failure and commits a successful fi
   });
   const success = await compete();
   await transaction(async db => {
+    expect(await reserve(db, f, "ai", success.target, "1", success.key, success.expires, f.projectId)).toMatchObject({ id: success.reservation.id, state: "reserved" });
     await db.query("UPDATE ai_assessments SET state='succeeded',classification='likely_in_scope',rationale='Fixture',evidence='[]',completed_at=now() WHERE org_id=$1 AND project_id=$2 AND id=$3", [f.orgId,f.projectId,success.target]);
     expect(await finalize(db, f, success.reservation.id, "committed")).toBe("committed");
     expect(await finalize(db, f, success.reservation.id, "committed")).toBe("committed");
@@ -234,6 +239,13 @@ it("expires unaccepted seat reservations, fails closed on expired terms, and rej
   await runtime.connect();
   try {
     await expect(runtime.query("SELECT ordyn_private.quota_assert($1,'agency_seats')",[f.orgId])).rejects.toMatchObject({ code:"42501" });
+    const directWrites = await runtime.query(`SELECT role_name,table_name
+      FROM unnest(ARRAY['business_runtime','auth_runtime','client_runtime']) AS role_name
+      CROSS JOIN unnest(ARRAY['memberships','invitations','projects','attachments','ai_assessments','usage_counters','usage_reservations']) AS table_name
+      WHERE has_table_privilege(role_name,'public.' || table_name,'INSERT')
+        OR has_table_privilege(role_name,'public.' || table_name,'UPDATE')
+        OR has_table_privilege(role_name,'public.' || table_name,'DELETE')`);
+    expect(directWrites.rows).toEqual([]);
   } finally { await runtime.end(); }
 });
 
@@ -256,5 +268,38 @@ it("rolls back a legacy agency invitation redemption over the plan limit", async
     expect((await db.query("SELECT status FROM invitations WHERE org_id=$1 AND id=$2",[f.orgId,target.id])).rows[0].status).toBe("pending");
     expect((await db.query("SELECT count(*)::int AS count FROM memberships WHERE org_id=$1 AND user_id=$2",[f.orgId,actor])).rows[0].count).toBe(0);
     expect(await usage(db,f,"agency_seats")).toEqual({committed:"3",reserved:"8"});
+  });
+});
+
+it("blocks additional capacity after a confirmed lower plan, preserves existing resources and permits reduction", async () => {
+  const f = await transaction(async db => {
+    const fixture = await trialFixture(db);
+    for (let n = 0; n < 9; n++) await allocateProject(db, fixture);
+    const term = randomUUID();
+    await db.query(`INSERT INTO subscription_terms(org_id,id,subscription_id,plan_version_id,price_id,mode,period_start,period_end,effective_at,supersedes_term_id)
+      SELECT s.org_id,$2,s.id,v.id,p.id,'paid',now(),now()+interval '30 days',now(),s.current_term_id
+      FROM subscriptions s JOIN plan_versions v ON v.plan_code='starter'
+      JOIN plan_prices p ON p.plan_version_id=v.id AND p.region='international'
+      WHERE s.org_id=$1 ORDER BY v.revision DESC,p.price_revision DESC LIMIT 1`, [fixture.orgId, term]);
+    await db.query("UPDATE subscriptions SET status='active',current_term_id=$2 WHERE org_id=$1", [fixture.orgId, term]);
+    expect(await usage(db, fixture, "active_projects")).toEqual({ committed: "11", reserved: "0" });
+    return fixture;
+  });
+  const create = () => transaction(async db => {
+    await lock(db, f);
+    const target = await allocateProject(db, f);
+    const reservation = await reserve(db, f, "project", target, "1", randomUUID(), null);
+    await finalize(db, f, reservation.id, "committed");
+  });
+  await expect(create()).rejects.toThrow("QUOTA_EXCEEDED");
+  await transaction(async db => {
+    expect(await usage(db, f, "active_projects")).toEqual({ committed: "11", reserved: "0" });
+    await db.query("UPDATE projects SET status='completed' WHERE org_id=$1 AND id IN (SELECT id FROM projects WHERE org_id=$1 AND id<>$2 ORDER BY id LIMIT 2)", [f.orgId, f.projectId]);
+    expect(await usage(db, f, "active_projects")).toEqual({ committed: "9", reserved: "0" });
+    expect((await db.query("SELECT count(*)::int AS count FROM projects WHERE org_id=$1", [f.orgId])).rows[0].count).toBe(11);
+  });
+  await create();
+  await transaction(async db => {
+    expect(await usage(db, f, "active_projects")).toEqual({ committed: "10", reserved: "0" });
   });
 });
