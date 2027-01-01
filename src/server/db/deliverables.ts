@@ -1,0 +1,48 @@
+import {sql,type SQL} from "drizzle-orm";
+import {z} from "zod";
+import {readCursor,signCursor} from "./cursor";
+import {readSubmission} from "./submissions";
+import {readCorrection} from "./corrections";
+import {readFeedback,readRevision} from "./revisions";
+type Executor={execute(query:SQL):PromiseLike<{rows:readonly Record<string,unknown>[]}>};
+const allowanceSchema=z.object({limit:z.number().int().nullable(),unlimited:z.boolean(),consumed:z.number().int(),remaining:z.number().int().nullable()});
+const deliverableSchema=z.object({id:z.uuid(),name:z.string(),description:z.string(),acceptanceCriteria:z.string(),scopeVersionId:z.uuid(),obligationId:z.uuid(),obligationState:z.string(),operative:z.boolean(),dueDate:z.string().nullable(),required:z.boolean(),allowance:allowanceSchema});
+const listingSchema=z.object({projectName:z.string(),scopeId:z.uuid().nullable(),effective:z.boolean(),canWrite:z.boolean(),canManage:z.boolean(),agencyRole:z.string().nullable(),deliverables:z.array(deliverableSchema)});
+const versionRef=z.object({id:z.uuid(),versionNo:z.number().int(),obligationId:z.uuid(),state:z.string()});
+const correctionRef=z.object({id:z.uuid(),state:z.string(),createdAt:z.string()});
+const roundRef=z.object({id:z.uuid(),roundNo:z.number().int()});
+type Portal="agency"|"client";
+type Query={deliverableId?:string;submissionId?:string;correctionId?:string;after?:string;historyAfter?:string;feedbackAfter?:string;roundAfter?:string;correctionAfter?:string};
+export async function readDeliveryOverview(tx:Executor,orgId:string,projectId:string,portal:Portal,actor:string,query:Query){
+ const scope=[actor,orgId,projectId,portal,"deliverables"],cursor=readCursor(scope,query.deliverableId?undefined:query.after);
+ const listing=listingSchema.parse((await tx.execute(sql`select ordyn_private.read_deliverables(${orgId}::uuid,${projectId}::uuid,${query.deliverableId??null}::uuid,${cursor?.[1]??null}::uuid) as result`)).rows[0]?.result);
+ const deliverables=listing.deliverables.slice(0,50),next=listing.deliverables.length>50?signCursor(scope,["",deliverables[49].id]):undefined;
+ const selected=query.deliverableId?deliverables[0]:undefined;
+ if(query.deliverableId&&!selected)throw Error("Deliverable unavailable");
+ if(!selected)return {...listing,deliverables,next,selected:undefined,submissions:[],corrections:[],rounds:[],submission:null,correction:null,feedback:null,historyNext:undefined,correctionNext:undefined,roundNext:undefined};
+ const pageScope=[...scope,selected.id,"submissions"],page=readCursor(pageScope,query.historyAfter);
+ const submissionTable=portal==="agency"?sql`submissions`:sql`client_submissions`;
+ const visible=listing.agencyRole==="finance"?sql`state<>'draft'`:sql`true`;
+ const refs=z.array(versionRef).parse((await tx.execute(sql`select id,version_no as "versionNo",obligation_id as "obligationId",state from ${submissionTable} where (org_id,project_id,deliverable_id)=(${orgId}::uuid,${projectId}::uuid,${selected.id}::uuid) and ${visible} and (${page?.[1]??null}::uuid is null or id>${page?.[1]??null}::uuid) order by id limit 51`)).rows);
+ const submissions=refs.slice(0,50),historyNext=refs.length>50?signCursor(pageScope,["",submissions[49].id]):undefined;
+ const current=query.submissionId??(await tx.execute(sql`select id from ${submissionTable} where (org_id,project_id,deliverable_id,obligation_id)=(${orgId}::uuid,${projectId}::uuid,${selected.id}::uuid,${selected.obligationId}::uuid) and ${visible} order by (state='published') desc,version_no desc limit 1`)).rows[0]?.id;
+ const submission=typeof current==="string"?await readSubmission(tx,orgId,projectId,current):null;
+ if(submission&&submission.document.deliverableId!==selected.id)throw Error("Submission unavailable");
+ const correctionScope=[...scope,selected.id,"corrections"],correctionCursor=readCursor(correctionScope,query.correctionAfter);
+ const correctionTable=portal==="agency"?sql`correction_authorizations`:sql`client_corrections`;
+ // The client projection deliberately exposes the publication timestamp only.
+ const creation=portal==="agency"?sql`created_at`:sql`published_at`;
+ const correctionVisibility=listing.canManage?sql`true`:sql`state<>'draft'`;
+ const cs=z.array(correctionRef).parse((await tx.execute(sql`select id,state,to_jsonb(${creation})#>>'{}' as "createdAt" from ${correctionTable} where (org_id,project_id,deliverable_id)=(${orgId}::uuid,${projectId}::uuid,${selected.id}::uuid) and ${correctionVisibility} and (${correctionCursor?.[1]??null}::uuid is null or (${creation},id)<(${correctionCursor?.[0]??null}::timestamptz,${correctionCursor?.[1]??null}::uuid)) order by ${creation} desc,id desc limit 51`)).rows);
+ const corrections=cs.slice(0,50),correctionNext=cs.length>50?signCursor(correctionScope,[corrections[49].createdAt,corrections[49].id]):undefined;
+ const correction=query.correctionId?await readCorrection(tx,orgId,projectId,query.correctionId):null;
+ if(correction&&correction.document.deliverableId!==selected.id)throw Error("Correction unavailable");
+ const activeReview=correction?.reviewId??submission?.reviewId;
+ const feedback=activeReview&&listing.agencyRole!=="finance"?await readFeedback(tx,orgId,projectId,activeReview,portal,actor,query.feedbackAfter):null;
+ const roundScope=[...scope,selected.id,submission?.document.id??"","rounds"],roundCursor=readCursor(roundScope,query.roundAfter);
+ const roundsTable=portal==="agency"?sql`revision_rounds`:sql`client_revision_rounds`;
+ const rr=submission&&listing.agencyRole!=="finance"?z.array(roundRef).parse((await tx.execute(sql`select id,round_no as "roundNo" from ${roundsTable} where (org_id,project_id,submission_id)=(${orgId}::uuid,${projectId}::uuid,${submission.document.id}::uuid) and (${roundCursor?.[1]??null}::uuid is null or (round_no,id)<(${roundCursor?.[0]??null}::int,${roundCursor?.[1]??null}::uuid)) order by round_no desc,id desc limit 21`)).rows):[];
+ const rounds=await Promise.all(rr.slice(0,20).map(r=>readRevision(tx,orgId,projectId,r.id)));
+ return {...listing,deliverables,next,selected,submissions,historyNext,corrections,correctionNext,submission,correction,feedback,rounds,roundNext:rr.length>20?signCursor(roundScope,[String(rr[19].roundNo),rr[19].id]):undefined};
+}
+export type DeliveryOverview=Awaited<ReturnType<typeof readDeliveryOverview>>;

@@ -12,6 +12,7 @@ export default async function Page({
     error?: string;
     plan?: string;
     region?: string;
+    [key:string]:string|undefined;
   }>;
 }) {
   const { path } = await params;
@@ -33,7 +34,8 @@ export default async function Page({
       ].includes(segment))
   )
     return <Marketing page={page} segment={segment} catalog={page === "pricing" ? await publicCatalog() : null} />;
-  const { org, error, plan, region } = await searchParams;
+  const query=await searchParams;
+  const { org, error, plan, region } = query;
   return (
     <IdentityPage
       plan={
@@ -44,6 +46,7 @@ export default async function Page({
       path={path.join("/")}
       org={org}
       error={error}
+      query={query}
     />
   );
 }

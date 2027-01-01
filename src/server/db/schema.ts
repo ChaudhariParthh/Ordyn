@@ -45,6 +45,7 @@ export const approverGrants = pgTable("approver_grants", {
   userId: text("user_id").notNull(),
   designation: text("designation").notNull(),
   effectiveAt: timestamp("effective_at", { withTimezone: true, mode: "date" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
   revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
   replacedGrantId: uuid("replaced_grant_id"),
   reason: text("reason"),
@@ -556,6 +557,8 @@ export const jobAttempts = pgTable("job_attempts", {
   result: text("result").notNull(),
   errorCode: text("error_code"),
   nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, mode: "date" }),
+  leaseDigest: bytea("lease_digest"),
+  finalState: text("final_state"),
 }, (table): PgTableExtraConfigValue[] => [
   unique("job_attempts_job_id_attempt_no_key").on(table.jobId, table.attemptNo),
   foreignKey({ name: "job_attempts_job_id_fkey", columns: [table.jobId], foreignColumns: [jobs.id] }),
@@ -736,6 +739,7 @@ export const projectClientAccess = pgTable("project_client_access", {
   acceptedBy: text("accepted_by"),
   acceptedAt: timestamp("accepted_at", { withTimezone: true, mode: "date" }),
   revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).default(sql.raw("now()")).notNull(),
 }, (table): PgTableExtraConfigValue[] => [
   foreignKey({ name: "project_client_access_accepted_by_fkey", columns: [table.acceptedBy], foreignColumns: [authUsers.id] }),
   foreignKey({ name: "project_client_access_granted_by_fkey", columns: [table.grantedBy], foreignColumns: [authUsers.id] }),

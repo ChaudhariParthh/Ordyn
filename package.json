@@ -20,7 +20,9 @@
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "db:setup": "node scripts/db-local.mjs",
     "db:types": "node scripts/db-types.mjs",
-    "db:seed": "node scripts/db-seed.mjs"
+    "db:seed": "node scripts/db-seed.mjs",
+    "jobs:local": "node scripts/jobs-local.mjs",
+    "scanner:local": "node scripts/scanner-local.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "6.0.1",

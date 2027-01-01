@@ -3,7 +3,8 @@
 import { createHash, createHmac } from "node:crypto";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { identity, limit, origin, roleUrl, sendLocalMail } from "./auth";
+import { identity, limit, roleUrl } from "./auth";
+import {dispatchLocalJobs} from "./jobs/local-dispatch";
 import { withLocalTransaction } from "./db/local";
 import { invitationCommandSchema, memberCommandSchema } from "./db/team-contract";
 import { commandInvitation, commandMember } from "./db/team";
@@ -26,13 +27,8 @@ export async function manageInvitation(input: unknown): Promise<{ok:boolean;mess
     revalidatePath("/agency/settings/team");
     revalidatePath("/agency/settings/billing");
     if (result.deliver && token) {
-      try {
-        await sendLocalMail(result.email,"Your Ordyn agency invitation",
-          "You have been invited to an Ordyn agency workspace.\n\n"+origin+"/invite/"+token+"\n\nSign in with the invited email before the invitation expires. Ignore this email if you were not expecting it.");
-        return {ok:true,message:"Invitation saved and sent to the local mail sink."};
-      } catch {
-        return {ok:true,message:"Invitation saved, but email delivery failed. Resend to try again."};
-      }
+      const delivery=await dispatchLocalJobs({targetId:result.id}).catch(()=>null);
+      return {ok:true,message:delivery?.completed?"Invitation saved and sent to the local mail sink.":"Invitation saved. Delivery is queued or previously recorded."};
     }
     return {ok:true,message:command.op==="revoke"?"Invitation closed. Reserved capacity released.":"Invitation already processed; no additional email was sent."};
   } catch(error) {
@@ -66,7 +62,7 @@ export async function manageMember(input:unknown):Promise<{ok:boolean;message:st
       revalidatePath("/agency/settings/billing");
       revalidatePath("/agency/dashboard");
     }
-    return {ok:true,sessionRevoked:result.sessionRevoked,message:command.op==="revoke"?"Member removed. Access revoked and seat released.":"Role changed. Existing sessions have been revoked."};
+    return {ok:true,sessionRevoked:result.sessionRevoked,message:command.op==="restore"?"Membership restored. Project assignments remain revoked.":command.op==="revoke"?"Member removed. Access revoked and seat released.":"Role changed. Existing sessions have been revoked."};
   }catch(error){
     const cause=error instanceof Error?error.cause??error:error;
     const message=cause instanceof Error?cause.message:"";
@@ -80,6 +76,9 @@ export async function manageMember(input:unknown):Promise<{ok:boolean;message:st
       ACCOUNTABLE_MANAGER:"Assign a replacement manager for active projects before changing this membership.",
       SUBSCRIPTION_RESTRICTED:"This membership change is unavailable under the current subscription policy.",
       NO_CHANGE:"The selected role is already assigned.",
+      QUOTA_EXCEEDED:"Agency seat limit reached.",
+      ACCOUNT_UNAVAILABLE:"The account must be active and verified, with MFA enabled for administrators.",
+      CLIENT_ACCESS_CONFLICT:"Existing client access must be resolved before restoring agency membership.",
     };
     return {ok:false,message:messages[message]??"The membership could not be updated. Refresh to check the current state."};
   }

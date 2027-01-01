@@ -2,6 +2,8 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { withLocalTransaction } from "./db/local";
 import { roleUrl, type Identity } from "./auth";
+import { readPrivateFile } from "./db/files";
+import { downloadTicket } from "./files/tickets";
 import { readOrganizationSettings } from "./db/organization-settings";
 import { readAgencyEntitlements } from "./db/entitlements";
 import type { AgencyData } from "@/components/agency";
@@ -48,13 +50,17 @@ export async function agencyData(
         currency: string;
         precision: number;
         role: string;
+        logo_id: string | null;
       }>(sql`
- select o.name, o.default_currency as currency,c.exponent as precision,ordyn_private.agency_role(o.id) as role
+ select o.name, o.default_currency as currency,c.exponent as precision,ordyn_private.agency_role(o.id) as role,o.logo_file_id as logo_id
  from organizations o join currencies c on c.code=o.default_currency
  where o.id=${orgId}`);
       const entitlement = await readAgencyEntitlements(
         tx, orgId, org.currency === "INR" ? "india" : "international",
       );
+      const logoScope=org.logo_id?{orgId,attachmentId:org.logo_id,portal:"agency" as const}:null;
+      const logo=logoScope?await tx.transaction(inner=>readPrivateFile(inner,logoScope)).catch(()=>null):null;
+      const organizationLogoUrl=logo&&logoScope?downloadTicket(logoScope,user.actorId,user.sessionId,logo.digest,"inline").url:undefined;
       const settings = includeSettings ? await readOrganizationSettings(tx, orgId) : undefined;
       // Owner-only frozen commercial fields, with no provider references.
       const ownerTerm = includePlan && org.role === "owner" &&
@@ -76,6 +82,7 @@ export async function agencyData(
         org.role,
       );
       const projects = await tx.execute<{
+        id: string;
         title: string;
         client: string;
         status: string;
@@ -86,7 +93,7 @@ export async function agencyData(
         waiting: number;
         approved: boolean;
       }>(sql`
- select p.title,c.name as client,p.status,p.currency_code as currency,p.currency_exponent as precision,
+ select p.id,p.title,c.name as client,p.status,p.currency_code as currency,p.currency_exponent as precision,
  p.effective_scope_id is not null as approved,
  (select coalesce(sum(signed_net),0)::text from commitments where org_id=p.org_id and project_id=p.id) as value,
  (select count(*)::int from review_requests where org_id=p.org_id and project_id=p.id and state='pending' and (expires_at is null or expires_at>now())) as waiting,
@@ -166,6 +173,9 @@ export async function agencyData(
       }
       return {
         orgId,
+        organizationLogoId:org.logo_id??undefined,
+        organizationLogoUrl,
+        newWorkEligible: entitlement.features?.newWorkEligible === true,
         ...(includePlan ? { entitlement } : {}),
         ...(settings ? { settings, settingsCanEdit: entitlement.features?.newWorkEligible === true } : {}),
         ...(ownerTerm ? { ownerTerm: {
@@ -196,6 +206,7 @@ export async function agencyData(
               money(c.value, code, c.precision),
             )
           : [],
+        projectTargets: projects.rows.map(p=>"/agency/projects/"+p.id+"?org="+orgId),
         projects: projects.rows.map((p) => [
           p.title,
           p.client,

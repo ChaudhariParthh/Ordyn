@@ -2,15 +2,17 @@
 
 import { useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
+import { OrganizationLogo } from "./organization-logo";
 import { saveOrganization } from "../server/organization-actions";
 import type { OrganizationSettings } from "../server/db/organization-contract";
 
-export function OrganizationSettingsForm({ orgId, initial, intent: initialIntent, canEdit, timezones }: {
+export function OrganizationSettingsForm({ orgId, initial, intent: initialIntent, canEdit, timezones, logoId }: {
   orgId: string;
   initial: OrganizationSettings;
   intent: string;
   canEdit: boolean;
   timezones: string[];
+  logoId?:string;
 }) {
   const [fields, setFields] = useState(initial);
   const [intent, setIntent] = useState(initialIntent);
@@ -70,7 +72,8 @@ export function OrganizationSettingsForm({ orgId, initial, intent: initialIntent
     </form>
     <section className="panel p-5 max-w-3xl">
       <h2>Brand and ownership</h2>
-      <p className="mt-2">Private logo upload awaits its approved implementation checkpoint. Ownership transfers are managed from the team workspace.</p>
+      <OrganizationLogo orgId={orgId} canEdit={canEdit} logoId={logoId}/>
+      <p className="mt-2">Ownership transfers are managed from the team workspace.</p>
       <Link href={"/agency/settings/team?org="+orgId} className="mt-3 block underline">Ownership offers</Link>
       <Link href="/account" className="mt-3 inline-block underline">Account security</Link>
     </section>

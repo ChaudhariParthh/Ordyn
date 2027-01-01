@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -21,6 +21,14 @@ import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
 import { OwnershipTransfers } from "./ownership-transfers";
 import type { TransferOffer } from "../server/db/ownership-contract";
+import { ScopeWorkspace } from "./scope-workspace";
+import type { ScopeOverview } from "../server/db/scope-contract";
+import { NotificationInbox } from "./notification-inbox";
+import type { NotificationData } from "../server/db/notifications";
+import { ProjectParticipants } from "./project-participants";
+import { AgencyDirectoryDetail } from "./agency-directory-detail";
+import { AgencyDirectory } from "./agency-directory";
+import type { DirectoryData, DirectoryDetail, ParticipantData } from "../server/db/directory-contract";
 import { TeamInvitations } from "./team-invitations";
 import type { TeamData } from "../server/db/team-contract";
 import { OrganizationSettingsForm } from "./organization-settings";
@@ -45,8 +53,11 @@ import {
 export type AgencyData = {
   orgId?: string;
   settings?: OrganizationSettings;
+  organizationLogoId?: string;
+  organizationLogoUrl?: string;
   settingsCanEdit?: boolean;
   entitlement?: AgencyEntitlements;
+  newWorkEligible?: boolean;
   ownerTerm?: { price: string; currency: string; cancellationScheduled: boolean };
   name: string;
   organization: string;
@@ -58,6 +69,7 @@ export type AgencyData = {
   pending: number | null;
   values: string[];
   projects: string[][];
+  projectTargets?: string[];
   orders: string[][];
   quotations: { name: string; amount: string; share?: number }[];
   totals: string[];
@@ -122,8 +134,8 @@ function watchHash(callback: () => void) {
   return () => window.removeEventListener("hashchange", callback);
 }
 const ignoreHash = () => () => {};
-function Sidebar({ data: d, demo, planView, settingsView, teamView }: { data: AgencyData; demo: boolean; planView: boolean; settingsView: boolean; teamView: boolean }) {
-  const subView = planView || settingsView || teamView;
+function Sidebar({ data: d, demo, planView, settingsView, teamView, directoryView, scopeView, reviewView }: { data: AgencyData; demo: boolean; planView: boolean; settingsView: boolean; teamView: boolean; directoryView?: string; scopeView?: boolean; reviewView?:boolean }) {
+  const subView = planView || settingsView || teamView || !!directoryView || !!scopeView || !!reviewView;
   const hash = useSyncExternalStore(
     demo ? ignoreHash : watchHash,
     () => window.location.hash || "#dashboard",
@@ -140,7 +152,7 @@ function Sidebar({ data: d, demo, planView, settingsView, teamView }: { data: Ag
     <aside className="agency-sidebar">
       {demo ? <span className="lockup reverse" /> : <Logo reverse />}
       <Menu links={{ "Switch workspace": "/select-workspace" }}>
-        <b>{d.organization[0]}</b>
+        <b style={d.organizationLogoUrl?{backgroundImage:`url("${d.organizationLogoUrl}")`,backgroundSize:"cover",backgroundPosition:"center",color:"transparent"}:undefined}>{d.organization[0]}</b>
         <span>
           {d.organization}
           <small>Agency Workspace</small>
@@ -156,6 +168,9 @@ function Sidebar({ data: d, demo, planView, settingsView, teamView }: { data: Ag
               {key === "approvals" && d.approvals > 0 && <b>{d.approvals}</b>}
             </>
           );
+          if(!demo&&key==="approvals")return <Link key={key} href={directoryHref(d,"approvals")} aria-current={reviewView?"page":undefined}>{content}</Link>;
+          if(!demo&&key==="scope")return <Link key={key} href={directoryHref(d,"scope-agreements")} aria-current={scopeView?"page":undefined}>{content}</Link>;
+          if (!demo && ["projects","clients"].includes(key)) return <Link key={key} href={directoryHref(d,key)} aria-current={directoryView===key ? "page" : undefined}>{content}</Link>;
           if (!demo && key === "team" && ["owner", "admin"].includes(d.role)) return (
             <Link key={key} href={teamHref(d)} aria-current={teamView ? "page" : undefined}>{content}</Link>
           );
@@ -212,6 +227,9 @@ function settingsHref(data: AgencyData) {
 function planHref(data: AgencyData) {
   return "/agency/settings/billing" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
 }
+function directoryHref(data: AgencyData, kind: string) {
+  return "/agency/"+kind+(data.orgId?"?org="+encodeURIComponent(data.orgId):"");
+}
 function dashboardHref(data: AgencyData, hash: string) {
   return "/agency/dashboard" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "") + hash;
 }
@@ -224,6 +242,7 @@ export function Agency({
   team,
   ownershipOffers,
   canInvite = false,
+  directory, directoryIntent, directoryDetail, participants, notifications, scopeData, scopeProject, scopeEdit, scopeDirectory, deliveryContent, reviewView,
 }: {
   data: AgencyData;
   demo?: boolean;
@@ -233,9 +252,20 @@ export function Agency({
   team?: TeamData;
   ownershipOffers?: TransferOffer[];
   canInvite?: boolean;
+  directory?: DirectoryData;
+  directoryIntent?: string;
+  directoryDetail?: DirectoryDetail;
+  participants?: ParticipantData;
+  notifications?: NotificationData;
+  scopeData?:ScopeOverview;
+  scopeProject?:string;
+  scopeEdit?:boolean;
+  scopeDirectory?:boolean;
+  deliveryContent?:ReactNode;
+  reviewView?:boolean;
 }) {
   const settingsView = !!settingsIntent;
-  const subView = planView || settingsView || !!team || !!ownershipOffers;
+  const subView = planView || settingsView || !!team || !!ownershipOffers || !!directory || !!directoryDetail || !!notifications || !!scopeData || !!deliveryContent;
   const [days, setDays] = useState("30");
   const activities = d.activity.filter(
     (e) =>
@@ -267,7 +297,7 @@ export function Agency({
           Skip to content
         </a>
       )}
-      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} teamView={!!team || !!ownershipOffers} />
+      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} teamView={!!team || !!ownershipOffers} directoryView={scopeDirectory?undefined:directory?.kind??directoryDetail?.kind} scopeView={!!scopeData||!!scopeDirectory} reviewView={reviewView}/>
       <div className="min-w-0">
         <div className="workspace-bar">
           <div className="mobile-nav">
@@ -275,8 +305,9 @@ export function Agency({
               label="Navigation"
               links={{
                 Dashboard: subView ? dashboardHref(d, "#dashboard") : "#dashboard",
-                Projects: subView ? dashboardHref(d, "#projects") : "#projects",
-                Approvals: subView ? dashboardHref(d, "#approvals") : "#approvals",
+                Projects: demo ? "#projects" : directoryHref(d,"projects"),
+                ...(!demo?{Clients:directoryHref(d,"clients"),"Scope Agreements":directoryHref(d,"scope-agreements")} : {}),
+                Approvals: demo?"#approvals":directoryHref(d,"approvals"),
                 "Change Orders": subView ? dashboardHref(d, "#orders") : "#orders",
                 Revenue: subView ? dashboardHref(d, "#quotations") : "#quotations",
                 "Plan & usage": planHref(d),
@@ -310,6 +341,7 @@ export function Agency({
             </DialogTrigger>
             <DialogContent>
               <DialogTitle>Notifications</DialogTitle>
+              {!demo&&d.orgId&&<Link className="action" href={"/agency/notifications?org="+d.orgId}>Open notification inbox</Link>}
               <DialogDescription>
                 Recent updates in {d.organization}
               </DialogDescription>
@@ -358,10 +390,10 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
-          {ownershipOffers && d.orgId ? <div className="space-y-5">
+          {deliveryContent?deliveryContent:scopeData&&scopeProject&&d.orgId?<ScopeWorkspace orgId={d.orgId} projectId={scopeProject} portal="agency" data={scopeData} canWrite={d.newWorkEligible===true} editInitially={scopeEdit}/> : notifications&&d.orgId?<NotificationInbox orgId={d.orgId} portal="agency" data={notifications}/> : directoryDetail && d.orgId ? <><AgencyDirectoryDetail orgId={d.orgId} detail={directoryDetail} canWrite={d.newWorkEligible===true}/>{participants&&<div className="mt-5 space-y-5"><ProjectParticipants orgId={d.orgId} detail={directoryDetail} data={participants} canWrite={d.newWorkEligible===true} role={d.role}/></div>}</> : directory && d.orgId && directoryIntent ? <AgencyDirectory orgId={d.orgId} data={directory} canWrite={d.newWorkEligible===true} intent={directoryIntent} scopeMode={scopeDirectory}/> : ownershipOffers && d.orgId ? <div className="space-y-5">
             {team ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} canRemove={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} /> : <div className="page-head"><div><h1>Ownership offers</h1><p>Review offers addressed to your account.</p></div></div>}
-            <OwnershipTransfers key={"ownership-"+d.orgId} orgId={d.orgId} offers={ownershipOffers} members={team?.members??[]} owner={d.role==="owner"} canTransfer={canInvite} canCancel={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} />
-          </div> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
+            <OwnershipTransfers key={"ownership-"+d.orgId} orgId={d.orgId} offers={ownershipOffers} members={team?.eligibleRecipients??[]} owner={d.role==="owner"} canTransfer={canInvite} canCancel={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} />
+          </div> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} logoId={d.organizationLogoId} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>
@@ -386,13 +418,7 @@ export function Agency({
                 ))}
               </select>
             </label>
-            <button
-              disabled
-              className="action solid"
-              title="Project creation is not available yet"
-            >
-              <Plus /> New Project
-            </button>
+            {!demo && ["owner","admin","manager"].includes(d.role) && d.newWorkEligible ? <Link className="action solid" href={directoryHref(d,"projects")}><Plus /> New Project</Link> : <button disabled className="action solid"><Plus /> New Project</button>}
           </div>
           <div className="kpi-grid">
             {metrics.map((title, i) => {
@@ -441,6 +467,7 @@ export function Agency({
                       "Status",
                     ],
                     rows: d.projects,
+                    targets: d.projectTargets,
                   }}
                 />
               </div>

@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash,createHmac,randomBytes, randomUUID } from "node:crypto";
 import { loadEnvFile } from "node:process";
 import { Client } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { sql } from "drizzle-orm";
-import { expect, it } from "vitest";
+import { expect, it,vi } from "vitest";
 import { createTenantFixture } from "../fixtures/database";
 import { bindScope } from "../../src/server/db/scope";
+import { dispatchLocalJobs } from "../../src/server/jobs/local-dispatch";
 import { readTeam, commandInvitation } from "../../src/server/db/team";
 import type { InvitationCommand } from "../../src/server/db/team-contract";
 
@@ -157,4 +158,55 @@ it("allows verified administrators to invite ordinary agency roles without owner
   await admin(db=>db.query("UPDATE session_assurance SET mfa_verified_at=now() WHERE session_id=$1",[f.identities.contributor.sessionId]));
   expect(await scoped(f,"contributor",tx=>commandInvitation(tx,input,digest(input.intent)))).toMatchObject({role:"manager",status:"pending"});
   await expect(scoped(f,"contributor",tx=>tx.execute(sql`select ordyn_private.agency_invitation_command(${f.orgId}::uuid,'invite',NULL,'escalation@example.invalid','owner',${digest(randomUUID())},${randomUUID()}::uuid)`))).rejects.toMatchObject({cause:{message:"INVALID_INPUT"}});
+});
+
+it("records invitation delivery atomically, sends only through Mailpit, and suppresses replaced links",async()=>{
+ const f=await admin(db=>fixture(db));const secret=randomBytes(48).toString("base64url");
+ vi.stubEnv("BETTER_AUTH_SECRET",secret);vi.stubEnv("ORDYN_AUTH_TEST","1");vi.stubEnv("APP_URL","http://localhost:43100");
+ const tokenFor=(intent:string)=>createHmac("sha256",secret).update(JSON.stringify(["ordyn.agency-invitation.v1",f.identities.owner.actorId,f.orgId,intent])).digest();
+ const tokenDigest=(intent:string)=>createHash("sha256").update(tokenFor(intent).toString("base64url")).digest();
+ try{
+   const input=issue(f,randomUUID()+"@example.invalid");const invite=await scoped(f,"owner",tx=>commandInvitation(tx,input,tokenDigest(input.intent)));
+   const jobs=await admin(db=>db.query("select kind,state,payload from jobs where target_id=$1 order by kind",[invite.id]));
+   expect(jobs.rows.map(r=>[r.kind,r.state])).toEqual([["email","ready"],["expiry","ready"]]);expect(jobs.rows[0].payload).toMatchObject({intent:input.intent,purpose:"invitation"});
+   const resend={op:"resend",orgId:f.orgId,invitationId:invite.id,intent:randomUUID()} as const;
+   const replacement=await scoped(f,"owner",tx=>commandInvitation(tx,resend,tokenDigest(resend.intent)));
+   expect(await dispatchLocalJobs({targetId:invite.id})).toMatchObject({cancelled:1,sent:0});
+   expect(await dispatchLocalJobs({targetId:replacement.id})).toMatchObject({completed:1,sent:1});
+   expect(await dispatchLocalJobs({targetId:replacement.id})).toMatchObject({claimed:0,sent:0});
+   const delivery=await admin(db=>db.query("select a.provider,a.result,a.provider_message_ref from job_attempts a join jobs j on j.id=a.job_id where j.target_id=$1 and j.kind='email'",[replacement.id]));
+   expect(delivery.rows).toHaveLength(1);expect(delivery.rows[0]).toMatchObject({provider:"mailpit",result:"success"});
+   // Simulate a lost completion acknowledgement on the isolated fixture. The deterministic Mailpit message ID prevents a second SMTP delivery.
+   await admin(async db=>{await db.query("update jobs set state='retry',available_at=now()-interval '1 minute',completed_at=null where target_id=$1 and kind='email'",[replacement.id]);await db.query("update job_attempts a set result='unknown',final_state='retry',error_code='LEASE_EXPIRED' from jobs j where a.job_id=j.id and j.target_id=$1 and j.kind='email'",[replacement.id]);});
+   expect(await dispatchLocalJobs({targetId:replacement.id})).toMatchObject({completed:1,sent:0});
+   const attempts=await admin(db=>db.query("select a.result from job_attempts a join jobs j on j.id=a.job_id where j.target_id=$1 and j.kind='email' order by a.attempt_no",[replacement.id]));expect(attempts.rows).toEqual([{result:"unknown"},{result:"success"}]);
+ }finally{vi.unstubAllEnvs();}
+});
+
+it("expires an invitation in a leased job and releases reserved capacity exactly once",async()=>{
+ const f=await admin(db=>fixture(db));const input=issue(f,randomUUID()+"@example.invalid");const invite=await scoped(f,"owner",tx=>commandInvitation(tx,input,digest(input.intent)));
+ await admin(async db=>{await db.query("update invitations set expires_at=now()-interval '1 minute' where (org_id,id)=($1,$2)",[f.orgId,invite.id]);await db.query("update jobs set available_at=now()-interval '1 minute' where target_id=$1 and kind='expiry'",[invite.id]);});
+ const claim=new Client({connectionString:connection("job_claim")}),worker=new Client({connectionString:connection("job_runtime")});await Promise.all([claim.connect(),worker.connect()]);
+ try{const job=(await claim.query("select * from ordyn_private.claim_jobs_filtered(10,'expiry',$1)",[invite.id])).rows[0];
+  await worker.query("select ordyn_private.expire_identity_target($1,$2)",[job.id,job.lease_token]);await worker.query("select ordyn_private.expire_identity_target($1,$2)",[job.id,job.lease_token]);await worker.query("select ordyn_private.finish_job($1,$2,'success',null,'internal',null)",[job.id,job.lease_token]);
+  expect(await admin(async db=>(await db.query("select status from invitations where (org_id,id)=($1,$2)",[f.orgId,invite.id])).rows[0].status)).toBe("expired");
+  expect(await admin(async db=>(await db.query("select committed,reserved from usage_counters where org_id=$1 and metric='agency_seats'",[f.orgId])).rows[0])).toEqual({committed:"3",reserved:"0"});
+ }finally{await Promise.all([claim.end(),worker.end()]);}
+});
+
+it("preserves an invitation during SMTP failure and enforces the aggregate recipient allowance",async()=>{
+ const f=await admin(db=>fixture(db));const secret=randomBytes(48).toString("base64url"),port=process.env.LOCAL_SMTP_PORT??"51025";
+ vi.stubEnv("BETTER_AUTH_SECRET",secret);vi.stubEnv("ORDYN_AUTH_TEST","1");vi.stubEnv("APP_URL","http://localhost:43100");
+ const tokenDigest=(intent:string)=>createHash("sha256").update(createHmac("sha256",secret).update(JSON.stringify(["ordyn.agency-invitation.v1",f.identities.owner.actorId,f.orgId,intent])).digest("base64url")).digest();
+ try{
+   const input=issue(f,randomUUID()+"@example.invalid"),invite=await scoped(f,"owner",tx=>commandInvitation(tx,input,tokenDigest(input.intent)));
+   vi.stubEnv("LOCAL_SMTP_PORT","1");expect(await dispatchLocalJobs({targetId:invite.id})).toMatchObject({retried:1,sent:0});
+   expect(await admin(async db=>(await db.query("select status from invitations where id=$1",[invite.id])).rows[0].status)).toBe("pending");
+   await admin(db=>db.query("update jobs set available_at=now()-interval '1 minute' where target_id=$1 and kind='email'",[invite.id]));
+   vi.stubEnv("LOCAL_SMTP_PORT",port);expect(await dispatchLocalJobs({targetId:invite.id})).toMatchObject({completed:1,sent:1});
+   const auth=new Client({connectionString:connection("auth_runtime")});await auth.connect();try{await auth.query("select ordyn_private.throttle($1,86400,100,'hit') from generate_series(1,100)",[createHmac("sha256",secret).update("mail").digest()]);}finally{await auth.end();}
+   const next=issue(f,randomUUID()+"@example.invalid"),deferred=await scoped(f,"owner",tx=>commandInvitation(tx,next,tokenDigest(next.intent)));
+   expect(await dispatchLocalJobs({targetId:deferred.id})).toMatchObject({retried:1,deferred:1,sent:0});
+   expect(await admin(async db=>(await db.query("select state,last_error_code,available_at>now()+interval '23 hours' as deferred from jobs where target_id=$1 and kind='email'",[deferred.id])).rows[0])).toEqual({state:"retry",last_error_code:"MAIL_CAPACITY",deferred:true});
+ }finally{vi.unstubAllEnvs();}
 });
