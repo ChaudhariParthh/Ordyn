@@ -10,7 +10,10 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { AuthForm } from "@/components/auth-form";
 import { Logo } from "@/components/identity";
-import { ThemeToggle } from "@/components/theme-provider";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { AccountPreferencesForm } from "@/components/account-preferences";
+import { readAccountPreferences } from "./db/account-preferences";
+import { AccountThemeSync, ThemeToggle } from "@/components/theme-provider";
 import {
   identity,
   limit,
@@ -195,23 +198,26 @@ export async function IdentityPage({
   if (!selected) redirect("/select-workspace");
   if (["owner", "admin"].includes(selected.member_role) && !user.challenged)
     redirect("/mfa");
+  const preferences=await readAccountPreferences(drizzle(db()),user.actorId,user.sessionId).catch(()=>null);
+  const themeSync=preferences?.themeVersion?<AccountThemeSync theme={preferences.theme} version={preferences.themeVersion}/>:null;
+
   if (path === "agency/settings/team") {
-    return <Suspense fallback={<main className="entry"><p role="status">Loading team...</p></main>}><AgencyTeamPage user={user} orgId={selected.org} /></Suspense>;
+    return <>{themeSync}<Suspense fallback={<main className="entry"><p role="status">Loading team...</p></main>}><AgencyTeamPage user={user} orgId={selected.org} /></Suspense></>;
   }
   if (path === "agency/settings/organization") {
     if (!["owner", "admin"].includes(selected.member_role)) return (
       <main className="entry"><h1>Organization settings unavailable</h1><p role="alert">Only organization owners and administrators can manage these settings.</p><Link href={"/agency/dashboard?org=" + selected.org}>Return to dashboard</Link></main>
     );
-    return <Suspense fallback={<main className="entry"><p role="status">Loading organization settings...</p></main>}>
+    return <>{themeSync}<Suspense fallback={<main className="entry"><p role="status">Loading organization settings...</p></main>}>
       <AgencyOrganizationPage user={user} orgId={selected.org} />
-    </Suspense>;
+    </Suspense></>;
   }
   if (path === "agency/settings/billing") return (
-    <Suspense fallback={<PlanUsageStatus state="loading" />}>
+    <>{themeSync}<Suspense fallback={<PlanUsageStatus state="loading" />}>
       <AgencyPlanPage user={user} orgId={selected.org} />
-    </Suspense>
+    </Suspense></>
   );
-  if (!client) return <Agency data={await agencyData(user, selected.org)} />;
+  if (!client) return <>{themeSync}<Agency data={await agencyData(user, selected.org)} /></>;
   const rows = await withLocalTransaction(
     roleUrl("client"),
     {
@@ -229,6 +235,7 @@ export async function IdentityPage({
   );
   return (
     <div className="workspace customer">
+      {themeSync}
       <div className="min-w-0">
         <header className="workspace-bar">
           <Logo />
@@ -281,17 +288,20 @@ async function Security({
   user: Identity;
   showAppearance: boolean;
 }) {
+  const preferences=await readAccountPreferences(drizzle(db()),user.actorId,user.sessionId).catch(()=>null);
   const sessions = await db().query(
     "select id,created_at from auth_sessions where user_id=$1 and expires_at>now() order by created_at desc limit 20",
     [user.actorId],
   );
   return (
     <main className="entry">
+      {preferences?.themeVersion&&<AccountThemeSync theme={preferences.theme} version={preferences.themeVersion}/>}
       <Logo />
       <section className="panel">
         <h1 className="page-heading">Account security</h1>
         <p>{user.email}</p>
         {showAppearance && <ThemeToggle />}
+        {preferences?<AccountPreferencesForm initial={preferences} intent={randomUUID()} showAppearance={showAppearance}/>:<p role="alert">Account preferences are unavailable. Complete security verification or refresh to try again.</p>}
         <Link href="/select-workspace">Workspaces</Link>
         {!user.enrolled ? (
           <Link href="/mfa">Enable two-factor authentication</Link>

@@ -1,7 +1,7 @@
 "use client";
 
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
@@ -46,4 +46,27 @@ export function ThemeToggle() {
       </Tooltip>
     </TooltipProvider>
   );
+}
+
+
+const accountThemeVersionKey = "ordyn-account-theme-version";
+
+// Apply the saved account appearance once per revision/device. The existing
+// workspace toggle can still change the local appearance without repeated DB writes.
+export function applyAccountTheme(theme: "system" | "light" | "dark", version: string, setTheme: (value:string)=>void) {
+  try {
+    if (localStorage.getItem(accountThemeVersionKey) === version) return;
+    setTheme(theme);
+    localStorage.setItem(accountThemeVersionKey, version);
+  } catch {
+    setTheme(theme);
+  }
+}
+
+export function AccountThemeSync({theme,version}:{theme:"system"|"light"|"dark";version:string|null}) {
+  const {setTheme}=useTheme();
+  useEffect(()=>{
+    if(version)applyAccountTheme(theme,version,setTheme);
+  },[theme,version,setTheme]);
+  return null;
 }

@@ -169,6 +169,20 @@
       "when": 1798646400023,
       "tag": "0023_ownership_account_guard",
       "breakpoints": false
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798646400024,
+      "tag": "0024_account_preferences",
+      "breakpoints": false
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798646400025,
+      "tag": "0025_account_preferences_grants",
+      "breakpoints": false
     }
   ]
 }

@@ -444,6 +444,36 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await expect(page).toHaveURL(/select-workspace$/);
     await page.goto("/account");
     await expect(page.locator(".theme-toggle")).toHaveCount(1);
+    await expect(page.getByRole("heading",{name:"Profile and preferences"})).toBeVisible();
+    await page.getByLabel("Display name").fill("Updated Local Owner");
+    await page.getByLabel("Saved appearance").selectOption("dark");
+    await page.getByLabel("Send optional review reminder emails").check();
+    await page.getByRole("button",{name:"Save preferences"}).click();
+    await expect(page.getByText("Account preferences saved.")).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.reload();
+    await expect(page.getByLabel("Display name")).toHaveValue("Updated Local Owner");
+    await expect(page.getByLabel("Saved appearance")).toHaveValue("dark");
+    await expect(page.getByLabel("Send optional review reminder emails")).toBeChecked();
+    for(const width of [1600,768,320]){
+      await page.setViewportSize({width,height:900});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+      const scan=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
+      expect.soft(scan.violations.map(v=>[v.id,v.nodes[0].target])).toEqual([]);
+    }
+    await page.setViewportSize({width:1600,height:900});
+    // Simulate a new device's unsaved appearance while retaining the authenticated session.
+    await page.evaluate(()=>{localStorage.removeItem("ordyn-account-theme-version");localStorage.removeItem("ordyn-theme");});
+    await page.goto(a.next);
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.getByRole("heading",{name:/Welcome, Updated/})).toBeVisible();
+    await page.getByRole("button",{name:"Switch to light mode"}).click();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await page.goto("/account");
+    await expect(page.getByLabel("Saved appearance")).toHaveValue("dark");
+
     await expect(page.locator(".atelier-cord-slot")).toHaveCount(0);
     await page.goto("/agency/dashboard?org=" + randomUUID());
     await expect(page).toHaveURL(/select-workspace$/);
