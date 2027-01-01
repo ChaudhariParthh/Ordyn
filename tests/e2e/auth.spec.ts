@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { randomUUID, createHash, randomBytes, createHmac } from "node:crypto";
 import { parseEnv } from "node:util";
 import { readFileSync } from "node:fs";
@@ -401,7 +401,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await sql.query("COMMIT");
     const memberPlan = "/agency/settings/billing?org=" + memberTenant.orgId;
     await page.goto("/agency/settings/team?org=" + memberTenant.orgId);
-    await expect(page.getByRole("heading", { name: "Team unavailable" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ownership offers" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Agency members" })).toHaveCount(0);
     await page.goto("/agency/settings/organization?org=" + memberTenant.orgId);
     await expect(page.getByRole("heading", { name: "Organization settings unavailable" })).toBeVisible();
     await page.goto(memberPlan);
@@ -566,4 +567,74 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
   } finally {
     await sql.end();
   }
+});
+
+test("ownership offer and recipient acceptance through the agency workspace",async({ page, browser, baseURL })=>{
+  test.setTimeout(150000);
+  const recipientContext=await browser.newContext({baseURL});
+  const recipientPage=await recipientContext.newPage();
+  async function post(target:Page,action:string,data:object={}){
+    const response=await target.request.post("/api/auth/"+action,{data,headers:{origin:baseURL!}});
+    expect(response.status(),action).toBe(200);
+    return (await response.json()).data;
+  }
+  async function account(target:Page,name:string){
+    const email=randomUUID()+"@example.test",password=randomBytes(24).toString("hex");
+    await post(target,"signup",{name,email,password,accepted:true});
+    await post(target,"verify",{token:await message(email,"Verify")});
+    await post(target,"login",{email,password});
+    const setup=await post(target,"enroll",{password});
+    await target.waitForTimeout(10100);
+    await post(target,"totp",{code:totp(new URL(setup.totpURI).searchParams.get("secret")!)});
+    return {email,password};
+  }
+  try{
+    // Both browsers share the approved loopback proof limiter.
+    const owner=await account(page,"Transfer Owner");
+    const recipient=await account(recipientPage,"Transfer Recipient");
+    const workspace=await post(page,"onboard",{name:"Transfer Test",slug:"transfer-"+randomUUID(),timezone:"UTC",currency:"USD",intent:randomUUID()});
+    const org=new URL(workspace.next,baseURL).searchParams.get("org")!;
+    const teamPath="/agency/settings/team?org="+org;
+    await page.goto(teamPath);
+    await page.getByLabel("Email address").fill(recipient.email);
+    await page.getByLabel("Agency role").selectOption("manager");
+    await page.getByRole("button",{name:"Send invitation"}).click();
+    await expect(page.getByText("Invitation saved and sent to the local mail sink.")).toBeVisible();
+    const inbox=await (await fetch("http://127.0.0.1:58025/api/v1/messages")).json();
+    const invite=inbox.messages.find((entry:{To:{Address:string}[];Subject:string})=>entry.To[0].Address===recipient.email&&entry.Subject==="Your Ordyn agency invitation");
+    expect(invite).toBeTruthy();
+    const detail=await (await fetch("http://127.0.0.1:58025/api/v1/message/"+invite.ID)).json();
+    const inviteToken=detail.Text.match(/\/invite\/([a-zA-Z0-9_-]+)/)?.[1];
+    expect(Boolean(inviteToken)).toBe(true);
+    await recipientPage.request.get("/invite/"+inviteToken);
+    await post(recipientPage,"accept",{accepted:true});
+    await page.reload();
+    await page.getByLabel("New owner").selectOption({label:"Transfer Recipient ("+recipient.email+")"});
+    await page.getByRole("button",{name:"Offer ownership"}).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    const scan=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
+    expect(scan.violations.map(v=>v.id)).toEqual([]);
+    await page.getByRole("button",{name:"Confirm offer"}).click();
+    await expect(page.getByText("Ownership offer saved and sent to the local mail sink.")).toBeVisible();
+    const offerInbox=await (await fetch("http://127.0.0.1:58025/api/v1/messages")).json();
+    const offerMessage=offerInbox.messages.find((entry:{To:{Address:string}[];Subject:string})=>entry.To[0].Address===recipient.email&&entry.Subject==="Ordyn ownership transfer offer");
+    expect(Boolean(offerMessage)).toBe(true);
+    const offerDetail=await (await fetch("http://127.0.0.1:58025/api/v1/message/"+offerMessage.ID)).json();
+    expect(offerDetail.Text).toContain(teamPath);
+
+    await expect(page.getByText("owner · enabled",{exact:true})).toBeVisible();
+    await recipientPage.goto(teamPath);
+    await expect(recipientPage.getByRole("heading",{name:"Ownership offers"})).toBeVisible();
+    await expect(recipientPage.getByRole("heading",{name:"Agency members"})).toHaveCount(0);
+    await recipientPage.setViewportSize({width:320,height:800});
+    expect(await recipientPage.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+    await recipientPage.getByRole("button",{name:"Accept ownership"}).click();
+    await expect(recipientPage.getByRole("heading",{name:"Accept organization ownership"})).toBeVisible();
+    await recipientPage.getByRole("button",{name:"Confirm acceptance"}).click();
+    await expect(recipientPage).toHaveURL(/\/login$/);
+    await page.goto(teamPath);
+    await expect(page).toHaveURL(/\/login$/);
+    // Reauthentication and resulting role/seat state are verified in database integration tests.
+    expect(owner.email).toBeTruthy();
+  }finally{await recipientContext.close();}
 });

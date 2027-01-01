@@ -181,7 +181,7 @@ Roles are enforced by the server. Agency roles are organization memberships. Man
 | Export organization data/audit records | Yes | Yes* | — | — | Financial only | — | — |
 | Archive or close project | All | All | Assigned | — | — | — | — |
 
-\* Admin cannot remove/demote the last owner, change ownership, manage subscription, elevate their own role, create additional owners or grant permissions beyond their role. Owner can transfer ownership through reauthentication and acceptance by the recipient. Privileged actions are audited.
+\* Admin cannot remove/demote the last owner, change ownership, manage subscription, elevate their own role, create additional owners or grant permissions beyond their role. An owner may initiate a 24-hour ownership transfer offer to an enabled agency member using fresh MFA. Only the intended recipient may accept with fresh MFA. The existing owner retains ownership until atomic, audited acceptance, at which point the recipient becomes owner and the former owner becomes administrator. Unaccepted offers may be revoked by an owner. Privileged actions are audited.
 
 \** Manager can create and manage client records for projects they own and must not gain access to other projects or client records through client selection or search. Owner/Admin can assign other managers. Project creation assigns the creator as manager automatically.
 
@@ -574,7 +574,7 @@ MVP trial: 14 days free on Growth limits without a mandatory payment card or oth
 
 ### 16.1 Entitlement measurement
 
-- Agency seat count includes enabled agency memberships and reserved pending agency invitations. Cancelled/expired invitations release reservations. External client memberships do not count as agency seats.
+- Agency seat count includes enabled agency memberships and reserved pending agency invitations. Agency invitations expire after 24 hours and may be replaced with new links. Replacement invalidates the earlier link without double-counting a seat. Cancelled/expired invitations release reservations. External client memberships do not count as agency seats.
 - Active project count includes Draft, Awaiting scope approval, Active and On hold. Completed and Archived do not consume active project capacity. Reopening/restoring to an active state requires capacity validation.
 - Storage counts retained organization-owned file bytes, including historical published assets; deduplication policy is provider-dependent and must be consistent. New uploads reserve capacity, failed/incomplete uploads release reservations and deletion releases capacity only when allowed. Enforce a configurable 25 MB per-file MVP limit and organization storage quotas server-side. Store files privately, scan for malware before exposure, and support external links for larger artifacts.
 - AI analyses count successful generated assessments in the billing period; failed requests and idempotent retries do not consume extra units. No automatic paid overages in MVP. Show remaining limits and reset date.

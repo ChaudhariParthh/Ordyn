@@ -148,6 +148,27 @@
       "when": 1798646400020,
       "tag": "0020_membership_lifecycle",
       "breakpoints": false
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798646400021,
+      "tag": "0021_ownership_transfer",
+      "breakpoints": false
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798646400022,
+      "tag": "0022_ownership_policy_schema",
+      "breakpoints": false
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798646400023,
+      "tag": "0023_ownership_account_guard",
+      "breakpoints": false
     }
   ]
 }

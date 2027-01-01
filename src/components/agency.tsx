@@ -19,6 +19,8 @@ import { AuthForm } from "./auth-form";
 import { ThemeToggle } from "./theme-provider";
 import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
+import { OwnershipTransfers } from "./ownership-transfers";
+import type { TransferOffer } from "../server/db/ownership-contract";
 import { TeamInvitations } from "./team-invitations";
 import type { TeamData } from "../server/db/team-contract";
 import { OrganizationSettingsForm } from "./organization-settings";
@@ -220,6 +222,7 @@ export function Agency({
   settingsIntent,
   timezones = [],
   team,
+  ownershipOffers,
   canInvite = false,
 }: {
   data: AgencyData;
@@ -228,10 +231,11 @@ export function Agency({
   settingsIntent?: string;
   timezones?: string[];
   team?: TeamData;
+  ownershipOffers?: TransferOffer[];
   canInvite?: boolean;
 }) {
   const settingsView = !!settingsIntent;
-  const subView = planView || settingsView || !!team;
+  const subView = planView || settingsView || !!team || !!ownershipOffers;
   const [days, setDays] = useState("30");
   const activities = d.activity.filter(
     (e) =>
@@ -263,7 +267,7 @@ export function Agency({
           Skip to content
         </a>
       )}
-      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} teamView={!!team} />
+      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} teamView={!!team || !!ownershipOffers} />
       <div className="min-w-0">
         <div className="workspace-bar">
           <div className="mobile-nav">
@@ -338,6 +342,9 @@ export function Agency({
                 <Link href="/select-workspace">Switch workspace</Link>
               </DropdownMenuItem>
               {!demo && <DropdownMenuItem asChild>
+                <Link href={teamHref(d)}>Ownership offers</Link>
+              </DropdownMenuItem>}
+              {!demo && <DropdownMenuItem asChild>
                 <Link href={planHref(d)}>Plan &amp; usage</Link>
               </DropdownMenuItem>}
               {!demo && (
@@ -351,7 +358,10 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
-          {team && d.orgId ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} canRemove={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} /> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
+          {ownershipOffers && d.orgId ? <div className="space-y-5">
+            {team ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} canRemove={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} /> : <div className="page-head"><div><h1>Ownership offers</h1><p>Review offers addressed to your account.</p></div></div>}
+            <OwnershipTransfers key={"ownership-"+d.orgId} orgId={d.orgId} offers={ownershipOffers} members={team?.members??[]} owner={d.role==="owner"} canTransfer={canInvite} canCancel={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} />
+          </div> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>

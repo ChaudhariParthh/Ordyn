@@ -70,7 +70,8 @@ export function OrganizationSettingsForm({ orgId, initial, intent: initialIntent
     </form>
     <section className="panel p-5 max-w-3xl">
       <h2>Brand and ownership</h2>
-      <p className="mt-2">Private logo upload and ownership transfer are awaiting their approved implementation checkpoints.</p>
+      <p className="mt-2">Private logo upload awaits its approved implementation checkpoint. Ownership transfers are managed from the team workspace.</p>
+      <Link href={"/agency/settings/team?org="+orgId} className="mt-3 block underline">Ownership offers</Link>
       <Link href="/account" className="mt-3 inline-block underline">Account security</Link>
     </section>
   </div>;

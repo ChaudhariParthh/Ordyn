@@ -57,7 +57,7 @@ export function TeamInvitations({orgId,team,canInvite,canRemove}:{orgId:string;t
         </div>
       </div>)}
       {team.moreMembers&&<p>Showing the first 50 members. Full directory pagination is planned.</p>}
-      <p>Restoration and ownership transfer await their approved checkpoints. An organization must retain an enabled owner.</p>
+      <p>Membership restoration awaits its approved checkpoint. Use ownership offers for transferring ownership. An organization must retain an enabled owner.</p>
     </section>
     <section className="panel p-5 space-y-3">
       <h2>Agency invitations</h2>

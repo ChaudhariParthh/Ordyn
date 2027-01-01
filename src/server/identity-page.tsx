@@ -20,6 +20,7 @@ import {
   db,
   type Identity,
 } from "./auth";
+import { readOwnershipOffers } from "./db/ownership";
 import { readTeam } from "./db/team";
 import { withLocalTransaction } from "./db/local";
 
@@ -195,7 +196,6 @@ export async function IdentityPage({
   if (["owner", "admin"].includes(selected.member_role) && !user.challenged)
     redirect("/mfa");
   if (path === "agency/settings/team") {
-    if (!["owner", "admin"].includes(selected.member_role)) return <main className="entry"><h1>Team unavailable</h1><p role="alert">Only organization owners and administrators can manage agency invitations.</p><Link href={"/agency/dashboard?org=" + selected.org}>Return to dashboard</Link></main>;
     return <Suspense fallback={<main className="entry"><p role="status">Loading team...</p></main>}><AgencyTeamPage user={user} orgId={selected.org} /></Suspense>;
   }
   if (path === "agency/settings/organization") {
@@ -359,9 +359,14 @@ async function AgencyOrganizationPage({ user, orgId }: { user: Identity; orgId: 
 async function AgencyTeamPage({user,orgId}:{user:Identity;orgId:string}) {
   const result=await Promise.all([
     agencyData(user,orgId,true),
-    withLocalTransaction(roleUrl("business"),{actorId:user.actorId,sessionId:user.sessionId,portal:"agency",orgId},tx=>readTeam(tx,orgId)),
+    withLocalTransaction(roleUrl("business"),{actorId:user.actorId,sessionId:user.sessionId,portal:"agency",orgId},async tx=>{
+      const {rows}=await tx.execute(sql`select ordyn_private.agency_role(${orgId}::uuid) as role`);
+      const team=["owner","admin"].includes(String(rows[0]?.role))?await readTeam(tx,orgId):undefined;
+      const offers=await readOwnershipOffers(tx,orgId);
+      return {team,offers};
+    }),
   ]).catch(()=>null);
   if(!result) return <main className="entry"><h1>Team unavailable</h1><p role="alert">The team could not be loaded. Check your access and try again.</p><Link href={"/agency/dashboard?org="+orgId}>Return to dashboard</Link></main>;
-  const [data,team]=result;
-  return <Agency data={data} team={team} canInvite={data.entitlement?.features?.newWorkEligible===true} />;
+  const [data,{team,offers}]=result;
+  return <Agency data={data} team={team} ownershipOffers={offers} canInvite={data.entitlement?.features?.newWorkEligible===true} />;
 }
