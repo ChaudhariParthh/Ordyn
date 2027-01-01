@@ -351,7 +351,7 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
-          {team && d.orgId ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} /> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
+          {team && d.orgId ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} canRemove={["trialing","active","grace","expired","cancelled","restricted"].includes(d.entitlement?.state ?? "")} /> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>

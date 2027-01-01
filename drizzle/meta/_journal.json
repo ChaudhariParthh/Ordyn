@@ -141,6 +141,13 @@
       "when": 1798646400019,
       "tag": "0019_team_directory",
       "breakpoints": false
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798646400020,
+      "tag": "0020_membership_lifecycle",
+      "breakpoints": false
     }
   ]
 }

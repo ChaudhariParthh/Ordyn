@@ -339,6 +339,28 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await expect(page.getByText("Invitation closed. Reserved capacity released.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Revoke invitation to " + invitationEmail })).toHaveCount(0);
     expect((await sql.query("select count(*)::int as count from invitations where org_id=$1 and email=$2 and status='revoked'",[org,invitationEmail])).rows[0].count).toBe(2);
+    await expect(page.getByRole("button", {name:"Remove "+email,exact:true})).toBeDisabled();
+    await expect(page.getByRole("button", {name:"Change role for "+email,exact:true})).toBeDisabled();
+    const guestId=randomUUID(),guestEmail=randomUUID()+"@example.test",guestMember=randomUUID(),guestSession=randomUUID();
+    await sql.query("BEGIN");
+    await sql.query("INSERT INTO auth_users(id,name,email,email_verified) VALUES($1,'Membership guest',$2,true)",[guestId,guestEmail]);
+    await sql.query("INSERT INTO auth_sessions(id,user_id,token,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[guestSession,guestId,randomUUID()]);
+    await sql.query("INSERT INTO memberships(org_id,id,user_id,role,status,joined_at,created_by) SELECT $1,$2,$3,'contributor','enabled',now(),id FROM auth_users WHERE email=$4",[org,guestMember,guestId,email]);
+    await sql.query("SELECT ordyn_private.quota_assert($1,'agency_seats',false)",[org]);
+    await sql.query("COMMIT");
+    await page.reload();
+    await page.getByRole("button",{name:"Change role for "+guestEmail}).click();
+    await page.getByLabel("New role").selectOption("manager");
+    await page.getByRole("button",{name:"Confirm role change"}).click();
+    await expect(page.getByText("manager · enabled",{exact:true})).toBeVisible();
+    expect((await sql.query("SELECT count(*)::int AS count FROM auth_sessions WHERE id=$1",[guestSession])).rows[0].count).toBe(0);
+    await page.getByRole("button",{name:"Remove "+guestEmail,exact:true}).click();
+    await page.getByLabel("Removal reason").fill("Test membership ended");
+    const dialogScan=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
+    expect.soft(dialogScan.violations.map(v=>[v.id,v.nodes[0].target])).toEqual([]);
+    await page.getByRole("button",{name:"Confirm removal"}).click();
+    await expect(page.getByRole("heading",{name:"Agency members"}).locator("..").getByText("manager · revoked",{exact:true})).toBeVisible();
+    expect((await sql.query("SELECT committed,reserved FROM usage_counters WHERE org_id=$1 AND metric='agency_seats'",[org])).rows).toEqual([{committed:"1",reserved:"0"}]);
     for (const width of [1600, 768, 320]) {
       await page.setViewportSize({width,height:900});
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);

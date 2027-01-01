@@ -1,13 +1,15 @@
 "use client";
 import { useState,useTransition,type FormEvent } from "react";
+import { MemberAction } from "./member-action";
 import { manageInvitation } from "../server/team-actions";
 import type { TeamData,InvitationCommand } from "../server/db/team-contract";
 
-export function TeamInvitations({orgId,team,canInvite}:{orgId:string;team:TeamData;canInvite:boolean}) {
+export function TeamInvitations({orgId,team,canInvite,canRemove}:{orgId:string;team:TeamData;canInvite:boolean;canRemove:boolean}) {
   const [email,setEmail]=useState("");
   const [role,setRole]=useState<"admin"|"manager"|"contributor"|"finance">("contributor");
   const [feedback,setFeedback]=useState<{ok:boolean;message:string}|null>(null);
   const [pending,startTransition]=useTransition();
+  const ownerCount=team.members.filter(member=>member.role==="owner"&&member.status==="enabled").length;
   function run(operation: Omit<Extract<InvitationCommand,{op:"invite"}>,"orgId"|"intent">|Omit<Extract<InvitationCommand,{op:"resend"}>,"orgId"|"intent">|Omit<Extract<InvitationCommand,{op:"revoke"}>,"orgId"|"intent">) {
     setFeedback(null);
     const key="ordyn.team:"+orgId+":"+operation.op+":"+("invitationId" in operation?operation.invitationId:"new");
@@ -27,7 +29,7 @@ export function TeamInvitations({orgId,team,canInvite}:{orgId:string;team:TeamDa
     run({op:"invite",email,role});
   }
   return <div className="space-y-5">
-    <div className="page-head"><div><h1>Team and invitations</h1><p>Manage agency invitations and view membership.</p></div></div>
+    <div className="page-head"><div><h1>Team and invitations</h1><p>Manage agency invitations and membership access.</p></div></div>
     {!canInvite&&<p role="status" className="panel p-4">New invitations are unavailable while access is restricted.</p>}
     <form className="panel p-5 space-y-4" onSubmit={submit}>
       <h2>Invite a team member</h2>
@@ -46,10 +48,16 @@ export function TeamInvitations({orgId,team,canInvite}:{orgId:string;team:TeamDa
       {!team.members.length&&<p>No members to display.</p>}
       {team.members.map(member=><div key={member.id} className="grid gap-2 border-b border-border py-3 sm:grid-cols-2">
         <div className="min-w-0 break-words"><strong>{member.name}</strong><p>{member.email}</p></div>
-        <p className="capitalize">{member.role} · {member.status}</p>
+        <div className="space-y-2"><p className="capitalize">{member.role} · {member.status}</p>
+          {member.status==="enabled"&&(team.actorRole==="owner"||member.role!=="owner")&&
+            <div className="flex flex-wrap gap-2">
+              <MemberAction key="change" member={member} orgId={orgId} op="change_role" disabled={!canInvite||(member.role==="owner"&&ownerCount<=1)}/>
+              <MemberAction key="remove" member={member} orgId={orgId} op="revoke" disabled={!canRemove||(member.role==="owner"&&ownerCount<=1)}/>
+            </div>}
+        </div>
       </div>)}
       {team.moreMembers&&<p>Showing the first 50 members. Full directory pagination is planned.</p>}
-      <p>Member role changes, removal, restoration and ownership transfer await the next checkpoint.</p>
+      <p>Restoration and ownership transfer await their approved checkpoints. An organization must retain an enabled owner.</p>
     </section>
     <section className="panel p-5 space-y-3">
       <h2>Agency invitations</h2>
