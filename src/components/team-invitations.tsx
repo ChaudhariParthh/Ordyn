@@ -1,0 +1,68 @@
+"use client";
+import { useState,useTransition,type FormEvent } from "react";
+import { manageInvitation } from "../server/team-actions";
+import type { TeamData,InvitationCommand } from "../server/db/team-contract";
+
+export function TeamInvitations({orgId,team,canInvite}:{orgId:string;team:TeamData;canInvite:boolean}) {
+  const [email,setEmail]=useState("");
+  const [role,setRole]=useState<"admin"|"manager"|"contributor"|"finance">("contributor");
+  const [feedback,setFeedback]=useState<{ok:boolean;message:string}|null>(null);
+  const [pending,startTransition]=useTransition();
+  function run(operation: Omit<Extract<InvitationCommand,{op:"invite"}>,"orgId"|"intent">|Omit<Extract<InvitationCommand,{op:"resend"}>,"orgId"|"intent">|Omit<Extract<InvitationCommand,{op:"revoke"}>,"orgId"|"intent">) {
+    setFeedback(null);
+    const key="ordyn.team:"+orgId+":"+operation.op+":"+("invitationId" in operation?operation.invitationId:"new");
+    let intent=crypto.randomUUID();
+    try { intent=sessionStorage.getItem(key)??intent; sessionStorage.setItem(key,intent); } catch { /* Optional browser storage. */ }
+    startTransition(async()=>{
+      const result=await manageInvitation({...operation,orgId,intent}).catch(()=>({ok:false,message:"The request was interrupted. Refresh to check the invitation."}));
+      if(result.ok) {
+        try {sessionStorage.removeItem(key);} catch { /* Optional browser storage. */ }
+        if(operation.op==="invite") setEmail("");
+      }
+      setFeedback(result);
+    });
+  }
+  function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    run({op:"invite",email,role});
+  }
+  return <div className="space-y-5">
+    <div className="page-head"><div><h1>Team and invitations</h1><p>Manage agency invitations and view membership.</p></div></div>
+    {!canInvite&&<p role="status" className="panel p-4">New invitations are unavailable while access is restricted.</p>}
+    <form className="panel p-5 space-y-4" onSubmit={submit}>
+      <h2>Invite a team member</h2>
+      <p>Pending agency invitations reserve one seat. Links expire after 24 hours and require the matching verified email.</p>
+      <fieldset disabled={pending||!canInvite} className="grid gap-4 sm:grid-cols-2 min-w-0">
+        <label className="grid gap-2">Email address<input className="control w-full" type="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <label className="grid gap-2">Agency role<select className="control w-full" value={role} onChange={e=>setRole(e.target.value as typeof role)}>
+          {(["contributor","manager","finance","admin"] as const).map(value=><option value={value} key={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}
+        </select></label>
+      </fieldset>
+      <button className="action solid whitespace-nowrap" disabled={pending||!canInvite} type="submit">{pending?"Working...":"Send invitation"}</button>
+    </form>
+    {feedback&&<p className="panel p-4" role={feedback.ok?"status":"alert"}>{feedback.message}</p>}
+    <section className="panel p-5 space-y-3">
+      <h2>Agency members</h2>
+      {!team.members.length&&<p>No members to display.</p>}
+      {team.members.map(member=><div key={member.id} className="grid gap-2 border-b border-border py-3 sm:grid-cols-2">
+        <div className="min-w-0 break-words"><strong>{member.name}</strong><p>{member.email}</p></div>
+        <p className="capitalize">{member.role} · {member.status}</p>
+      </div>)}
+      {team.moreMembers&&<p>Showing the first 50 members. Full directory pagination is planned.</p>}
+      <p>Member role changes, removal, restoration and ownership transfer await the next checkpoint.</p>
+    </section>
+    <section className="panel p-5 space-y-3">
+      <h2>Agency invitations</h2>
+      {!team.invitations.length&&<p>No invitations yet.</p>}
+      {team.invitations.map(invite=><div key={invite.id} className="grid gap-2 border-b border-border py-3 lg:grid-cols-2">
+        <div className="min-w-0 break-words"><strong>{invite.email}</strong><p className="capitalize">{invite.role} · {invite.status}</p><p>Expires {new Date(invite.expiresAt).toLocaleString("en-GB",{timeZone:"UTC"})} UTC</p></div>
+        <div className="flex flex-wrap gap-2 items-center">
+          {["pending","expired"].includes(invite.status)&&invite.role!=="owner"&&<button type="button" className="action whitespace-nowrap" disabled={pending||!canInvite} onClick={()=>run({op:"resend",invitationId:invite.id})} aria-label={"Resend invitation to "+invite.email}>Resend</button>}
+          {invite.status==="pending"&&invite.role!=="owner"&&<button type="button" className="action whitespace-nowrap" disabled={pending} onClick={()=>run({op:"revoke",invitationId:invite.id})} aria-label={"Revoke invitation to "+invite.email}>Revoke</button>}
+        </div>
+      </div>)}
+      {team.moreInvitations&&<p>Showing 50 invitations, with active invitations first. Full history pagination is planned.</p>}
+      <p>Resending issues a replacement link and invalidates the earlier link.</p>
+    </section>
+  </div>;
+}

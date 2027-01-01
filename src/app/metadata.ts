@@ -58,6 +58,7 @@ export function pageMeta(path: string): Metadata {
             "/agency/dashboard": "Agency dashboard",
             "/agency/settings/billing": "Plan and usage",
             "/agency/settings/organization": "Organization settings",
+            "/agency/settings/team": "Team and invitations",
             "/client/dashboard": "Client dashboard",
             "/account": "Account security",
             "/forgot-password": "Recover your account",

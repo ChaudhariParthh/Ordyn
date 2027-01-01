@@ -311,6 +311,41 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     await page.goto("/agency/settings/organization?org=" + randomUUID());
     await expect(page).toHaveURL(/select-workspace$/);
     await page.goto(settingsPath);
+    await page.locator(".agency-sidebar").getByRole("link", { name: "Team", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Team and invitations" })).toBeVisible();
+    const invitationEmail = randomUUID() + "@example.test";
+    await page.getByLabel("Email address").fill(invitationEmail);
+    await page.getByLabel("Agency role").selectOption("manager");
+    await page.getByRole("button", { name: "Send invitation" }).click();
+    await expect(page.getByText("Invitation saved and sent to the local mail sink.")).toBeVisible();
+    const invitationToken = async (previous?: string) => {
+      for (let attempt=0;attempt<20;attempt++) {
+        const inbox = await (await fetch("http://127.0.0.1:58025/api/v1/messages")).json();
+        for (const entry of inbox.messages.filter((m:{To:{Address:string}[];Subject:string})=>m.To[0].Address===invitationEmail&&m.Subject==="Your Ordyn agency invitation")) {
+          const detail=await (await fetch("http://127.0.0.1:58025/api/v1/message/"+entry.ID)).json();
+          const token=detail.Text.match(/\/invite\/([a-zA-Z0-9_-]+)/)?.[1];
+          if(token&&token!==previous) return token as string;
+        }
+        await page.waitForTimeout(200);
+      }
+      throw Error("Invitation email missing");
+    };
+    const firstInvitationToken = await invitationToken();
+    await page.getByRole("button", { name: "Resend invitation to " + invitationEmail }).click();
+    const nextInvitationToken = await invitationToken(firstInvitationToken);
+    expect(nextInvitationToken===firstInvitationToken).toBe(false);
+    await expect(page.getByRole("button", { name: "Revoke invitation to " + invitationEmail })).toBeVisible();
+    await page.getByRole("button", { name: "Revoke invitation to " + invitationEmail }).click();
+    await expect(page.getByText("Invitation closed. Reserved capacity released.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Revoke invitation to " + invitationEmail })).toHaveCount(0);
+    expect((await sql.query("select count(*)::int as count from invitations where org_id=$1 and email=$2 and status='revoked'",[org,invitationEmail])).rows[0].count).toBe(2);
+    for (const width of [1600, 768, 320]) {
+      await page.setViewportSize({width,height:900});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+      const scan=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
+      expect.soft(scan.violations.map(v=>[v.id,v.nodes[0].target])).toEqual([]);
+    }
+    await page.setViewportSize({width:1600,height:900});
     const planPath = "/agency/settings/billing?org=" + org;
     await page.locator(".agency-sidebar").getByRole("link", { name: "Plan & usage" }).click();
     await expect(page).toHaveURL(new RegExp("/agency/settings/billing"));
@@ -343,6 +378,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     );
     await sql.query("COMMIT");
     const memberPlan = "/agency/settings/billing?org=" + memberTenant.orgId;
+    await page.goto("/agency/settings/team?org=" + memberTenant.orgId);
+    await expect(page.getByRole("heading", { name: "Team unavailable" })).toBeVisible();
     await page.goto("/agency/settings/organization?org=" + memberTenant.orgId);
     await expect(page.getByRole("heading", { name: "Organization settings unavailable" })).toBeVisible();
     await page.goto(memberPlan);

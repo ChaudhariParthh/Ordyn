@@ -19,6 +19,8 @@ import { AuthForm } from "./auth-form";
 import { ThemeToggle } from "./theme-provider";
 import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
+import { TeamInvitations } from "./team-invitations";
+import type { TeamData } from "../server/db/team-contract";
 import { OrganizationSettingsForm } from "./organization-settings";
 import type { OrganizationSettings } from "../server/db/organization-contract";
 import { PlanUsage } from "./plan-usage";
@@ -118,8 +120,8 @@ function watchHash(callback: () => void) {
   return () => window.removeEventListener("hashchange", callback);
 }
 const ignoreHash = () => () => {};
-function Sidebar({ data: d, demo, planView, settingsView }: { data: AgencyData; demo: boolean; planView: boolean; settingsView: boolean }) {
-  const subView = planView || settingsView;
+function Sidebar({ data: d, demo, planView, settingsView, teamView }: { data: AgencyData; demo: boolean; planView: boolean; settingsView: boolean; teamView: boolean }) {
+  const subView = planView || settingsView || teamView;
   const hash = useSyncExternalStore(
     demo ? ignoreHash : watchHash,
     () => window.location.hash || "#dashboard",
@@ -151,6 +153,9 @@ function Sidebar({ data: d, demo, planView, settingsView }: { data: AgencyData; 
               {label}
               {key === "approvals" && d.approvals > 0 && <b>{d.approvals}</b>}
             </>
+          );
+          if (!demo && key === "team" && ["owner", "admin"].includes(d.role)) return (
+            <Link key={key} href={teamHref(d)} aria-current={teamView ? "page" : undefined}>{content}</Link>
           );
           if (!demo && key === "settings" && ["owner", "admin"].includes(d.role)) return (
             <Link key={key} href={settingsHref(d)} aria-current={settingsView ? "page" : undefined}>{content}</Link>
@@ -196,6 +201,9 @@ function Sidebar({ data: d, demo, planView, settingsView }: { data: AgencyData; 
   );
 }
 
+function teamHref(data: AgencyData) {
+  return "/agency/settings/team" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
+}
 function settingsHref(data: AgencyData) {
   return "/agency/settings/organization" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
 }
@@ -211,15 +219,19 @@ export function Agency({
   planView = false,
   settingsIntent,
   timezones = [],
+  team,
+  canInvite = false,
 }: {
   data: AgencyData;
   demo?: boolean;
   planView?: boolean;
   settingsIntent?: string;
   timezones?: string[];
+  team?: TeamData;
+  canInvite?: boolean;
 }) {
   const settingsView = !!settingsIntent;
-  const subView = planView || settingsView;
+  const subView = planView || settingsView || !!team;
   const [days, setDays] = useState("30");
   const activities = d.activity.filter(
     (e) =>
@@ -251,7 +263,7 @@ export function Agency({
           Skip to content
         </a>
       )}
-      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} />
+      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} teamView={!!team} />
       <div className="min-w-0">
         <div className="workspace-bar">
           <div className="mobile-nav">
@@ -264,7 +276,7 @@ export function Agency({
                 "Change Orders": subView ? dashboardHref(d, "#orders") : "#orders",
                 Revenue: subView ? dashboardHref(d, "#quotations") : "#quotations",
                 "Plan & usage": planHref(d),
-                ...(!demo && ["owner", "admin"].includes(d.role) ? {"Organization settings": settingsHref(d)} : {}),
+                ...(!demo && ["owner", "admin"].includes(d.role) ? {"Organization settings": settingsHref(d), "Team and invitations": teamHref(d)} : {}),
                 "Switch workspace": "/select-workspace",
               }}
             >
@@ -339,7 +351,7 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
-          {settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
+          {team && d.orgId ? <TeamInvitations key={d.orgId} orgId={d.orgId} team={team} canInvite={canInvite} /> : settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>

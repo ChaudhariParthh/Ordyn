@@ -127,6 +127,20 @@
       "when": 1798646400017,
       "tag": "0017_organization_settings",
       "breakpoints": false
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798646400018,
+      "tag": "0018_agency_invitations",
+      "breakpoints": false
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798646400019,
+      "tag": "0019_team_directory",
+      "breakpoints": false
     }
   ]
 }

@@ -58,7 +58,6 @@ export async function limit(
   return result.rows[0].ok === true;
 }
 async function mail(to: string, token: string, reset = false) {
-  if (!(await limit("mail", 86400, 100))) throw Error("Delivery unavailable");
   const subject = reset
     ? "Reset your Ordyn password"
     : "Verify your Ordyn email";
@@ -67,6 +66,11 @@ async function mail(to: string, token: string, reset = false) {
     (reset ? "/reset-password" : "/verify-email") +
     "#token=" +
     encodeURIComponent(token);
+  await sendLocalMail(to, subject, subject + "\n\n" + link + "\n\nIgnore this message if you did not make this request.");
+}
+
+export async function sendLocalMail(to: string, subject: string, text: string) {
+  if (!(await limit("mail", 86400, 100))) throw Error("Delivery unavailable");
   const port = Number(process.env.LOCAL_SMTP_PORT ?? "51025");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid local mail port");
   await createTransport({
@@ -78,11 +82,7 @@ async function mail(to: string, token: string, reset = false) {
     from: "Ordyn <accounts@ordyn.test>",
     to,
     subject,
-    text:
-      subject +
-      "\n\n" +
-      link +
-      "\n\nIgnore this message if you did not make this request.",
+    text,
   });
 }
 export async function record(actor: string, event: string, consent = false) {

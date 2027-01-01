@@ -20,6 +20,7 @@ import {
   db,
   type Identity,
 } from "./auth";
+import { readTeam } from "./db/team";
 import { withLocalTransaction } from "./db/local";
 
 const forms: Record<string, [string, string]> = {
@@ -40,6 +41,7 @@ const protectedPages = [
   "agency/dashboard",
   "agency/settings/billing",
   "agency/settings/organization",
+  "agency/settings/team",
   "client/dashboard",
   "invite",
 ];
@@ -192,6 +194,10 @@ export async function IdentityPage({
   if (!selected) redirect("/select-workspace");
   if (["owner", "admin"].includes(selected.member_role) && !user.challenged)
     redirect("/mfa");
+  if (path === "agency/settings/team") {
+    if (!["owner", "admin"].includes(selected.member_role)) return <main className="entry"><h1>Team unavailable</h1><p role="alert">Only organization owners and administrators can manage agency invitations.</p><Link href={"/agency/dashboard?org=" + selected.org}>Return to dashboard</Link></main>;
+    return <Suspense fallback={<main className="entry"><p role="status">Loading team...</p></main>}><AgencyTeamPage user={user} orgId={selected.org} /></Suspense>;
+  }
   if (path === "agency/settings/organization") {
     if (!["owner", "admin"].includes(selected.member_role)) return (
       <main className="entry"><h1>Organization settings unavailable</h1><p role="alert">Only organization owners and administrators can manage these settings.</p><Link href={"/agency/dashboard?org=" + selected.org}>Return to dashboard</Link></main>
@@ -348,4 +354,14 @@ async function AgencyOrganizationPage({ user, orgId }: { user: Identity; orgId: 
     <Link href={"/agency/dashboard?org=" + orgId}>Return to dashboard</Link>
   </main>;
   return <Agency data={data} settingsIntent={randomUUID()} timezones={Intl.supportedValuesOf("timeZone")} />;
+}
+
+async function AgencyTeamPage({user,orgId}:{user:Identity;orgId:string}) {
+  const result=await Promise.all([
+    agencyData(user,orgId,true),
+    withLocalTransaction(roleUrl("business"),{actorId:user.actorId,sessionId:user.sessionId,portal:"agency",orgId},tx=>readTeam(tx,orgId)),
+  ]).catch(()=>null);
+  if(!result) return <main className="entry"><h1>Team unavailable</h1><p role="alert">The team could not be loaded. Check your access and try again.</p><Link href={"/agency/dashboard?org="+orgId}>Return to dashboard</Link></main>;
+  const [data,team]=result;
+  return <Agency data={data} team={team} canInvite={data.entitlement?.features?.newWorkEligible===true} />;
 }
