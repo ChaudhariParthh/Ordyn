@@ -120,6 +120,13 @@
       "when": 1798646400016,
       "tag": "0016_cancellation_deadline_guard",
       "breakpoints": false
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798646400017,
+      "tag": "0017_organization_settings",
+      "breakpoints": false
     }
   ]
 }

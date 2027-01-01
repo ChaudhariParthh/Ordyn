@@ -290,6 +290,27 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
         )
       ).rows,
     ).toEqual([{ plan_code: "growth" }]);
+    const settingsPath = "/agency/settings/organization?org=" + org;
+    await page.locator(".agency-sidebar").getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(/agency\/settings\/organization/);
+    await expect(page.getByRole("heading", { name: "Organization settings" })).toBeVisible();
+    await page.getByLabel("Organization name").fill("Auth Test Updated");
+    await page.getByLabel("Timezone").selectOption("Europe/London");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Organization settings saved.")).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Organization name")).toHaveValue("Auth Test Updated");
+    await expect(page.getByLabel("Timezone")).toHaveValue("Europe/London");
+    for (const width of [1600, 768, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+      expect.soft(scan.violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto("/agency/settings/organization?org=" + randomUUID());
+    await expect(page).toHaveURL(/select-workspace$/);
+    await page.goto(settingsPath);
     const planPath = "/agency/settings/billing?org=" + org;
     await page.locator(".agency-sidebar").getByRole("link", { name: "Plan & usage" }).click();
     await expect(page).toHaveURL(new RegExp("/agency/settings/billing"));
@@ -322,6 +343,8 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
     );
     await sql.query("COMMIT");
     const memberPlan = "/agency/settings/billing?org=" + memberTenant.orgId;
+    await page.goto("/agency/settings/organization?org=" + memberTenant.orgId);
+    await expect(page.getByRole("heading", { name: "Organization settings unavailable" })).toBeVisible();
     await page.goto(memberPlan);
     await expect(page.getByRole("heading", { name: "Plan unavailable" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Compare plans" })).toHaveCount(0);
@@ -402,6 +425,9 @@ test("real verification, sessions, MFA, onboarding, recovery and client isolatio
       "insert into project_client_access(org_id,project_id,id,client_id,contact_id,role,granted_by,granted_at) values($1,$2,$3,$4,$5,'reviewer',$6,now())",
       [tenant.orgId, tenant.projectId, access, tenant.clientId, contact, owner],
     );
+    // Settings saves share the approved secure-action budget with invitations.
+    // Let the earlier onboarding/security window expire without changing the limiter.
+    await page.waitForTimeout(Math.max(0, 62000 - (Date.now() - securityWindowStart)));
     for (const state of ["expired", "revoked", "mismatch", "pending"]) {
       const raw = randomBytes(32).toString("base64url");
       await sql.query(

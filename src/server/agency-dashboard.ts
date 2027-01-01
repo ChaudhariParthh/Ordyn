@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { withLocalTransaction } from "./db/local";
 import { roleUrl, type Identity } from "./auth";
+import { readOrganizationSettings } from "./db/organization-settings";
 import { readAgencyEntitlements } from "./db/entitlements";
 import type { AgencyData } from "@/components/agency";
 
@@ -29,6 +30,7 @@ export async function agencyData(
   user: Identity,
   orgId: string,
   includePlan = false,
+  includeSettings = false,
 ): Promise<AgencyData> {
   return withLocalTransaction(
     roleUrl("business"),
@@ -53,6 +55,7 @@ export async function agencyData(
       const entitlement = await readAgencyEntitlements(
         tx, orgId, org.currency === "INR" ? "india" : "international",
       );
+      const settings = includeSettings ? await readOrganizationSettings(tx, orgId) : undefined;
       // Owner-only frozen commercial fields, with no provider references.
       const ownerTerm = includePlan && org.role === "owner" &&
         "mode" in entitlement && entitlement.mode === "paid"
@@ -164,6 +167,7 @@ export async function agencyData(
       return {
         orgId,
         ...(includePlan ? { entitlement } : {}),
+        ...(settings ? { settings, settingsCanEdit: entitlement.features?.newWorkEligible === true } : {}),
         ...(ownerTerm ? { ownerTerm: {
           price: money(BigInt(ownerTerm.amount), ownerTerm.currency, ownerTerm.exponent),
           currency: ownerTerm.currency,

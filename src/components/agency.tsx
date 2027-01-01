@@ -19,6 +19,8 @@ import { AuthForm } from "./auth-form";
 import { ThemeToggle } from "./theme-provider";
 import { SlidingIndicator } from "./sliding-indicator";
 import { Data } from "./records";
+import { OrganizationSettingsForm } from "./organization-settings";
+import type { OrganizationSettings } from "../server/db/organization-contract";
 import { PlanUsage } from "./plan-usage";
 import type { AgencyEntitlements } from "../server/db/entitlements";
 import { metrics, sections } from "./navigation";
@@ -38,6 +40,8 @@ import {
 
 export type AgencyData = {
   orgId?: string;
+  settings?: OrganizationSettings;
+  settingsCanEdit?: boolean;
   entitlement?: AgencyEntitlements;
   ownerTerm?: { price: string; currency: string; cancellationScheduled: boolean };
   name: string;
@@ -114,7 +118,8 @@ function watchHash(callback: () => void) {
   return () => window.removeEventListener("hashchange", callback);
 }
 const ignoreHash = () => () => {};
-function Sidebar({ data: d, demo, planView }: { data: AgencyData; demo: boolean; planView: boolean }) {
+function Sidebar({ data: d, demo, planView, settingsView }: { data: AgencyData; demo: boolean; planView: boolean; settingsView: boolean }) {
+  const subView = planView || settingsView;
   const hash = useSyncExternalStore(
     demo ? ignoreHash : watchHash,
     () => window.location.hash || "#dashboard",
@@ -147,11 +152,14 @@ function Sidebar({ data: d, demo, planView }: { data: AgencyData; demo: boolean;
               {key === "approvals" && d.approvals > 0 && <b>{d.approvals}</b>}
             </>
           );
+          if (!demo && key === "settings" && ["owner", "admin"].includes(d.role)) return (
+            <Link key={key} href={settingsHref(d)} aria-current={settingsView ? "page" : undefined}>{content}</Link>
+          );
           return !demo && allowed[key] ? (
             <a
               key={key}
-              aria-current={!planView && allowed[key] === hash ? "location" : undefined}
-              href={planView ? dashboardHref(d, allowed[key]) : allowed[key]}
+              aria-current={!subView && allowed[key] === hash ? "location" : undefined}
+              href={subView ? dashboardHref(d, allowed[key]) : allowed[key]}
             >
               {content}
             </a>
@@ -167,7 +175,7 @@ function Sidebar({ data: d, demo, planView }: { data: AgencyData; demo: boolean;
             </span>
           );
         })}
-        {!demo && !planView && <SlidingIndicator active={hash} vertical />}
+        {!demo && !subView && <SlidingIndicator active={hash} vertical />}
       </nav>
       {d.plan && (
         <div className="usage">
@@ -188,6 +196,9 @@ function Sidebar({ data: d, demo, planView }: { data: AgencyData; demo: boolean;
   );
 }
 
+function settingsHref(data: AgencyData) {
+  return "/agency/settings/organization" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
+}
 function planHref(data: AgencyData) {
   return "/agency/settings/billing" + (data.orgId ? "?org=" + encodeURIComponent(data.orgId) : "");
 }
@@ -198,11 +209,17 @@ export function Agency({
   data: d,
   demo = false,
   planView = false,
+  settingsIntent,
+  timezones = [],
 }: {
   data: AgencyData;
   demo?: boolean;
   planView?: boolean;
+  settingsIntent?: string;
+  timezones?: string[];
 }) {
+  const settingsView = !!settingsIntent;
+  const subView = planView || settingsView;
   const [days, setDays] = useState("30");
   const activities = d.activity.filter(
     (e) =>
@@ -234,19 +251,20 @@ export function Agency({
           Skip to content
         </a>
       )}
-      <Sidebar data={d} demo={demo} planView={planView} />
+      <Sidebar data={d} demo={demo} planView={planView} settingsView={settingsView} />
       <div className="min-w-0">
         <div className="workspace-bar">
           <div className="mobile-nav">
             <Menu
               label="Navigation"
               links={{
-                Dashboard: planView ? dashboardHref(d, "#dashboard") : "#dashboard",
-                Projects: planView ? dashboardHref(d, "#projects") : "#projects",
-                Approvals: planView ? dashboardHref(d, "#approvals") : "#approvals",
-                "Change Orders": planView ? dashboardHref(d, "#orders") : "#orders",
-                Revenue: planView ? dashboardHref(d, "#quotations") : "#quotations",
+                Dashboard: subView ? dashboardHref(d, "#dashboard") : "#dashboard",
+                Projects: subView ? dashboardHref(d, "#projects") : "#projects",
+                Approvals: subView ? dashboardHref(d, "#approvals") : "#approvals",
+                "Change Orders": subView ? dashboardHref(d, "#orders") : "#orders",
+                Revenue: subView ? dashboardHref(d, "#quotations") : "#quotations",
                 "Plan & usage": planHref(d),
+                ...(!demo && ["owner", "admin"].includes(d.role) ? {"Organization settings": settingsHref(d)} : {}),
                 "Switch workspace": "/select-workspace",
               }}
             >
@@ -321,7 +339,7 @@ export function Agency({
           id={demo ? undefined : "main"}
           className="console-body"
         >
-          {planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
+          {settingsView && d.settings && d.orgId && settingsIntent ? <OrganizationSettingsForm key={d.orgId} orgId={d.orgId} initial={d.settings} intent={settingsIntent} canEdit={!!d.settingsCanEdit} timezones={timezones} /> : planView ? <PlanUsage entitlement={d.entitlement} owner={d.role === "owner"} ownerTerm={d.ownerTerm} /> : <>
           <div className="page-head">
             <div>
               <div className="console-heading" role="heading" aria-level={1}>

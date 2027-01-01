@@ -8,10 +8,10 @@
 
 | Track | Phases | Tasks | Completed | In progress | Pending | Blocked |
 |---|---|---:|---:|---:|---:|---:|
-| Local development and verification | P01–P08 | 17 | 6 | 0 | 11 | 0 |
+| Local development and verification | P01–P08 | 17 | 6 | 1 | 10 | 0 |
 | Controlled synthetic preview | P09 | 2 | 0 | 0 | 1 | 1 |
 | Commercial validation and launch decision | P10 | 2 | 0 | 0 | 1 | 1 |
-| Total | 10 | 21 | 6 | 0 | 13 | 2 |
+| Total | 10 | 21 | 6 | 1 | 12 | 2 |
 
 Pending means queued, including tasks waiting for predecessors. In progress means authorized work has begun. Blocked means an explicit external gate prevents completion. Completed requires recorded evidence. Update the task, phase and counts together. A phase completes when every task passes and the founder accepts its exit evidence. Each task inherits its phase's founder checkpoint and external blockers, plus any gate in its row. Submit task evidence together at that checkpoint. Escalate an unresolved decision before dependent work.
 
@@ -65,7 +65,7 @@ The production Chromium smoke test also passed after the ESLint 10 lockfile upda
 |---|---|---|---|
 | T05 · Completed | T03, T04 | Implement shared regional catalog, 14-day cardless Growth trial on onboarding, atomic reservations, expiry/grace/downgrade restrictions and evidence-access exceptions. Build plan, usage and recovery views. | T05.1–T05.5 locally verified. Provider reconciliation follows at T15. |
 | T06 · Completed | T02, T04, T05 | Deliver public home, features, solutions, pricing, legal entry points and working auth/trial paths per PRD screen inventory. Label illustrative demonstrations. | Browser-test navigation, regional pricing, sign-up and mobile keyboard paths. Review copy for unsupported claims. Final legal copy and pricing clearance depend on T20. |
-| T07 · Pending | T04, T05 | Deliver agency dashboard shell, organization/account/team settings, client directory, project CRUD, assignments and project-specific approver designation, delegation, replacement and revocation. Use shared authorized filtering and pagination. | Test the PRD role matrix, assigned project lists, one representative holding both authorities, delegation expiry, immediate revocation and intact historical identity. Dashboard panels use authorized queries as features land. Seat invitation, enable/revoke and project creation commands must authorize and lock the organization, reserve typed capacity and finalize/recount atomically; client collaborators consume no agency seat. |
+| T07 · In progress | T04, T05 | Deliver agency dashboard shell, organization/account/team settings, client directory, project CRUD, assignments and project-specific approver designation, delegation, replacement and revocation. Use shared authorized filtering and pagination. | Test the PRD role matrix, assigned project lists, one representative holding both authorities, delegation expiry, immediate revocation and intact historical identity. Dashboard panels use authorized queries as features land. Seat invitation, enable/revoke and project creation commands must authorize and lock the organization, reserve typed capacity and finalize/recount atomically; client collaborators consume no agency seat. |
 
 ### T05 implementation breakdown — approved checkpoints
 
@@ -94,6 +94,21 @@ Keep the existing roadmap ID T05. The following ordered work slices are checkpoi
 
 
 **T06 local evidence.** Existing home, features, six segment detail pages, solutions overview, legal/information pages and authentication entry points were retained. Home and pricing now render the authoritative published regional catalog through the existing T05 resolver, with exact minor-unit price formatting, actual seat/project/storage/AI allowances, provisional pricing disclosure and an explicit unavailable state when catalog data cannot be loaded. Prices are read at request time; hosted capacity validation remains T19. Trial links carry the plan of interest and region to signup, explicitly distinguish the card-free 14-day Growth trial from the future paid plan, and use the existing verified onboarding. Illustrative product demonstrations and planned business capabilities are identified, with commercial checkout unavailable. Legal drafts retain their outstanding review and noindex status. Five focused entitlement unit tests and three catalog/entitlement integration tests passed (14 unrelated integration tests skipped). Three production Chromium tests passed: public information/footer and legal routes, regional pricing/navigation and mobile keyboard trial entry across 320/768/1440 px, and the existing real authentication/onboarding/MFA/tenant-isolation journey starting from an Indian Starter pricing CTA and creating a Growth trial. ESLint, TypeScript and production build passed. Local Mailpit used the existing image on loopback 51125 due to the Windows port exclusion. No migration, new dependency, commercial charge or external provisioning. Remaining manual launch checks are final legal/privacy, commercial pricing and billing/provider validation at T20, hosted capacity and comprehensive accessibility validation at T17/T19/T20. T07 awaits founder approval. Total expenditure $0.
+
+
+### T07 implementation checkpoints
+
+The following checkpoints remain within the existing T07 ID. Each requires founder approval before the next begins.
+
+| Checkpoint | Status | Scope |
+|---|---|---|
+| Organization identity and defaults | Completed locally | Owner/admin settings read/update, workspace navigation, scoped authorization, guard, audit and idempotency. |
+| Account preferences, team and invitations | Pending | Finish account preference persistence, ownership acceptance, membership lifecycle, quota-gated invitations and restoration, secure invitation delivery handoff to T08. |
+| Client directory and project management | Pending | Authorized keyset lists, client/project CRUD, creation/resume capacity checks, assignments, scoped dashboard links. Closure/archive rules remain T13. |
+| Client representatives and approval authority | Pending | Project access, designation, delegation, expiry, replacement and revocation with audit history. |
+| T07 exit verification | Pending | Full role matrix and browser journeys, concurrent creation and invitation quotas, assignment isolation, historical identity preservation. Logo upload/scan integration depends on T09. |
+
+**T07 first checkpoint evidence.** Migration 0017 adds narrow scoped organization settings and update functions using existing tables, no direct write grant. The owner/admin-only workspace form at `/agency/settings/organization` updates name, slug, timezone and default currency. Session/MFA and tenant checks are enforced in the server action and scoped database command, the existing secure-action limiter applies, and organization lock and lifecycle policy reject restricted mutations. The command validates bounded fields, checks stale guards, records a durable actor/tenant-scoped intent with request digest and an immutable before/after audit event, and returns the original result on exact replay. Existing subscription terms and project currencies remain intact. No quota-consuming resources are created by this checkpoint. Pending logo/ownership and resource-creation controls remain identified without implying working features. One input-validation unit test, 20 focused PostgreSQL integration tests (including concurrent identical requests, stale/conflicting changes, duplicate slug, cross-tenant and manager refusal, verified admin vs missing MFA, restricted lifecycle, direct-table privilege checks and replay of all 18 migrations), and one Chromium authentication/onboarding/settings journey passed. Browser evidence includes real save/reload, member and cross-tenant refusal, responsive and axe checks at 1600/768/320 px, plus existing invitation redemption and Plan & Usage regression. Initial expanded browser journey reached its approved secure-action rate ceiling; the test now waits for the preceding window to expire. ESLint, TypeScript and production build passed. Migration applied additively to the existing local development and isolated test databases. No dependencies, external services or charges. Next checkpoint requires founder approval; T07 remains in progress and T08 has not started.
 
 ## P04 · Jobs and private files — Pending
 
